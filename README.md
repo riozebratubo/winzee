@@ -4,6 +4,10 @@ A lightweight taskbar replacement for Windows 11, written in C++ on top of the W
 
 Winzee hides the Windows taskbar and draws its own bars in their place, one per monitor. It works with Explorer instead of fighting it: a small Winzee module that loads into Explorer hides the native taskbar and passes on what only Explorer knows, such as tray icons, jump lists and progress. A separate Winzee process draws the bars, the apps menu and the settings window. Uninstall it and Explorer restarts with the Windows taskbar exactly as it was.
 
+## Download
+
+Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winzee-1.0.0.zip.
+
 <!-- TODO: screenshot(s) here, e.g. ![Winzee](images/winzee.png) -->
 
 ## Features
