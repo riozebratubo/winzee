@@ -54,7 +54,7 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winz
 ## Install
 
 1. Download the latest release and extract it to a folder.
-2. Run `setup.exe` and choose **Install**. Windows asks for administrator rights, because Winzee installs into Program Files and registers itself with Explorer.
+2. Run `winzee_setup.exe` and choose **Install**. Windows asks for administrator rights, because Winzee installs into Program Files and registers itself with Explorer.
 3. Explorer restarts, and the Winzee bar takes the place of the Windows taskbar.
 
 The binaries aren't code-signed, so Windows SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust the download.
