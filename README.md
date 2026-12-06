@@ -114,5 +114,6 @@ If you like Winzee and want to support its development, you can buy me a coffee.
 
 ## Check out my other projects
 
+- [Maczee](https://github.com/riozebratubo/maczee): a lightweight taskbar for macOS
 - [Filo](https://github.com/riozebratubo/filo): a fast, lean file explorer for Windows
 - [Tilecopy](https://github.com/riozebratubo/tilecopy): a local delta file copy tool for Windows that supports folders and raw drives
