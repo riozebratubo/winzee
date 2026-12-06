@@ -1,5 +1,7 @@
 # Winzee
 
+Did Windows just got better? Let's see!
+
 A lightweight taskbar replacement for Windows 11, written in C++ on top of the Windows API with its own UI framework.
 
 Winzee hides the Windows taskbar and draws its own bars in their place, one per monitor. It works with Explorer instead of fighting it: a small Winzee module that loads into Explorer hides the native taskbar and passes on what only Explorer knows, such as tray icons, jump lists and progress. A separate Winzee process draws the bars, the apps menu and the settings window. Uninstall it and Explorer restarts with the Windows taskbar exactly as it was.
@@ -13,18 +15,18 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winz
 ## Features
 
 **The bar**
-- Top, bottom, left, right or floating (a free bar you drag anywhere on the primary monitor)
-- A bar on every monitor or on the primary one only, each bar showing its own monitor's windows or every window
-- Windows from every virtual desktop, if you want them
+- Top, bottom, left, right or floating
+- A bar on every monitor or on the primary one only, shared buttons or per-monitor
 - Per-monitor DPI aware
 
 **Task buttons**
 - Custom-drawn buttons with the app's icon and the window's title
-- Drag to reorder, and stack buttons by dropping one onto another
+- Smooth drag to reorder, and stack buttons by dropping one onto another
 - Live window previews on hover, with Aero Peek
-- Progress bars for apps that report them (copies, downloads): red on an error, yellow while paused
+- Progress bars (copies, downloads)
 - Jump lists on right click, plus Windows 11's *End task*
-- Middle click to close, and markers for minimized windows
+- Middle click to close
+- Markers for minimized windows
 
 **Pinned apps**
 - Pin apps on the bar and in the apps menu, with a separate list for each monitor if you like
@@ -33,7 +35,7 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winz
 **Apps menu**
 - Opens with the Win key, on the monitor in front or under the mouse
 - List, grid or classic two-column layout
-- Keyboard navigation and search as you type
+- Keyboard navigation and fuzzy search as you type
 
 **Tray and clock**
 - The notification area with an overflow, icons ordered by dragging
