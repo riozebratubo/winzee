@@ -8,7 +8,7 @@ Winzee hides the Windows taskbar and draws its own bars in their place, one per 
 
 ## Download
 
-Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winzee-1.0.0.zip.
+Get it here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winzee-1.3.0-setup.exe.
 
 <!-- TODO: screenshot(s) here, e.g. ![Winzee](images/winzee.png) -->
 
@@ -21,6 +21,7 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winz
 
 **Task buttons**
 - Custom-drawn buttons with the app's icon and the window's title
+- Very responsive
 - Smooth drag to reorder, and stack buttons by dropping one onto another
 - Live window previews on hover, with Aero Peek
 - Progress bars (copies, downloads)
@@ -30,7 +31,7 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.0.0/winz
 
 **Pinned apps**
 - Pin apps on the bar and in the apps menu, with a separate list for each monitor if you like
-- Pin groups, with their own order and optionally without text
+- Group pinned apps on a button, with ordering and optionally without text
 
 **Apps menu**
 - Opens with the Win key, on the monitor in front or under the mouse
