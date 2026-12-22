@@ -56,6 +56,12 @@ std::string                        pin_place(const std::string& path);
 void                               set_pin_place(const std::string& path, const std::string& place);
 std::map<std::string, std::string> pin_places();
 void                               set_pin_places(const std::map<std::string, std::string>& all);
+// Its display name ("Name" in its Options): "" when the user has not changed
+// it (pins.cpp default_name_of's then). The same shape again.
+std::string                        pin_name(const std::string& path);
+void                               set_pin_name(const std::string& path, const std::string& name);
+std::map<std::string, std::string> pin_names();
+void                               set_pin_names(const std::map<std::string, std::string>& all);
 
 // The tray icons' order, keys "exeName|uID".
 std::vector<std::string> tray_order();

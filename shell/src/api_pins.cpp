@@ -47,7 +47,7 @@ public:
     void nameAnswered(int ticket, const std::string& text) override { wz::pins::name_answered(ticket, text); }
     void askOptions(const std::string& path) override { wz::pins::ask_options(path); }
     void browseOpenIn(int ticket, const std::string& start) override { wz::pins::browse_open_in(ticket, start); }
-    void optionsAnswered(int ticket, bool ok, const std::string& dir, int place) override { wz::pins::options_answered(ticket, ok, dir, place); }
+    void optionsAnswered(int ticket, bool ok, const std::string& name, const std::string& dir, int place) override { wz::pins::options_answered(ticket, ok, name, dir, place); }
     void groupOptions(const ui::PinRef& group) override { wz::pins::ask_group_options(group.screen, group.at, group.token); }
     void groupOptionsAnswered(int ticket, bool ok, bool iconsOnly, int columns) override { wz::pins::group_options_answered(ticket, ok, iconsOnly, columns); }
 };

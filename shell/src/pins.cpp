@@ -1541,12 +1541,12 @@ std::string stem(const std::string& path)
     return name;
 }
 
-// A pinned app's name, shown in a group's popup, its Options window's title
-// and its tooltip: as the apps menu lists it, else the file's name. A
+// The name Winzee gives a pinned app, the user's own aside (name_of): as the
+// apps menu lists it, else the file's name. A
 // packaged app's path says only its ID -- the file's name of
 // "shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" was
 // "Microsoft".
-std::string name_of(const std::string& path)
+std::string default_name_of(const std::string& path)
 {
     if (is_bin(path))
         return bin_name();
@@ -1564,6 +1564,14 @@ std::string name_of(const std::string& path)
         return dir.size() <= 3 ? dir : dir.substr(dir.find_last_of("\\/") + 1);
     const std::string name = stem(dir);
     return name.empty() ? dir : name;
+}
+
+// A pinned app's name, shown in a group's popup, its Options window's title
+// and its tooltip: the user's own (its Options' "Name"), else the default.
+std::string name_of(const std::string& path)
+{
+    const std::string own = store::pin_name(path);
+    return own.empty() ? default_name_of(path) : own;
 }
 
 // A pinned path's picture. The Recycle Bin's: its icon as it is now -- another
@@ -3207,7 +3215,7 @@ void refresh_icons()
 namespace {
 
 // A healed pin's options go with it: they are kept by the pin's path, and
-// the renamed shortcut's had none -- its "Open in" and "Window" were lost
+// the renamed shortcut's had none -- its options were lost
 // without a word. Not over options the new path has.
 void carry_options(const std::string& was, const std::string& now)
 {
@@ -3222,6 +3230,12 @@ void carry_options(const std::string& was, const std::string& now)
         if (store::pin_place(now).empty())
             store::set_pin_place(now, place);
         store::set_pin_place(was, {});
+    }
+    if (const std::string name = store::pin_name(was); !name.empty())
+    {
+        if (store::pin_name(now).empty())
+            store::set_pin_name(now, name);
+        store::set_pin_name(was, {});
     }
 }
 
@@ -3413,6 +3427,7 @@ namespace {
 // The path the Options window is open for ("" none) and its ask's ticket,
 // frame thread.
 std::string g_options_path;
+std::string g_options_default_name;   // the name it has without one of the user's, as the ask gave it
 int         g_options_ticket = 0;
 
 // (The same question as drive_or_unc, above: one rule for both.)
@@ -3492,12 +3507,13 @@ void ask_options(const std::string& path)
 {
     if (path.empty() || is_group_token(path))
         return;
-    g_options_path   = path;
-    g_options_ticket = next_ticket();
+    g_options_path         = path;
+    g_options_default_name = default_name_of(path);
+    g_options_ticket       = next_ticket();
     // The default folder is learned by the worker below; until then, a file's own folder.
     const std::wstring file = store::widen(path);
-    ui::Pins::optionsAsked(g_options_ticket, tr_args("%1 - Options", { name_of(path) }), store::pin_open_in(path),
-                           place_index(store::pin_place(path)),
+    ui::Pins::optionsAsked(g_options_ticket, tr_args("%1 - Options", { name_of(path) }), name_of(path),
+                           g_options_default_name, store::pin_open_in(path), place_index(store::pin_place(path)),
                            ends_with_lnk(file) ? std::string() : store::narrow(folder_of(file)), on_disk_path(file));
     std::thread([ticket = g_options_ticket, file] {
         const HRESULT     co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -3512,7 +3528,7 @@ void ask_options(const std::string& path)
     }).detach();
 }
 
-void options_answered(int ticket, bool ok, const std::string& open_in, int place)
+void options_answered(int ticket, bool ok, const std::string& name, const std::string& open_in, int place)
 {
     if (ticket != g_options_ticket)
         return;   // an ask no longer open
@@ -3521,6 +3537,18 @@ void options_answered(int ticket, bool ok, const std::string& open_in, int place
     g_options_ticket = 0;
     if (!ok || path.empty())
         return;
+    // Left as the default (or emptied): saved as none, so the pin goes on
+    // following the app's own name (a language change, a renamed shortcut).
+    // Both cleaned: a default longer than a name may be is no change either.
+    std::string own = clean_name(name);
+    if (own == clean_name(g_options_default_name))
+        own.clear();
+    if (own != store::pin_name(path))
+    {
+        store::set_pin_name(path, own);
+        dil::log_info("winzee", "pins: %s is named %s", path.c_str(), own.empty() ? "by default" : own.c_str());
+        refresh_all();
+    }
     // Trimmed, without a trailing '\' (but "C:\" kept), quotes dropped (a
     // path pasted from "Copy as path").
     std::string dir = open_in;

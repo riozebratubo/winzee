@@ -393,6 +393,19 @@ std::string export_to(const std::wstring& path)
         }
         j += firstOpt ? "}" : "\n  }";
     }
+    j += ",\n  \"pinName\": {";   // a pinned app's Options: its name, where the user changed it
+    {
+        bool firstOpt = true;
+        for (const auto& [path, name] : store::pin_names())
+        {
+            j += firstOpt ? "\n    " : ",\n    ";
+            firstOpt = false;
+            quote(j, portable(path));
+            j += ": ";
+            quote(j, name);
+        }
+        j += firstOpt ? "}" : "\n  }";
+    }
     j += ",\n  \"trayOrder\": ";
     string_list(j, store::tray_order(), "  ");
     j += ",\n  \"trayHidden\": ";   // in the overflow
@@ -607,6 +620,15 @@ std::string import_from(const std::wstring& path)
                 if (v.type == Json::Str && !v.s.empty())
                     place[here(path)] = v.s;
         store::set_pin_places(place);
+    }
+    // And their names.
+    {
+        std::map<std::string, std::string> names;
+        if (const Json* opts = root.get("pinName"); opts && opts->type == Json::Obj)
+            for (const auto& [path, v] : opts->o)
+                if (v.type == Json::Str && !v.s.empty())
+                    names[here(path)] = v.s;
+        store::set_pin_names(names);
     }
     // The launch history: kept as it is when the backup predates it.
     if (const Json* ls = root.get("launches"); ls && ls->type == Json::Obj)

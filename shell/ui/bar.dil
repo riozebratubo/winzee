@@ -1088,7 +1088,7 @@ BarWindow : AppBarWindow {
                             text: dTr("Empty Recycle Bin")
                             onTriggered: { Pins.emptyRecycleBin() }
                         }
-                        // Its Options window (src/pins.cpp ask_options): for now, "Open in".
+                        // Its Options window (src/pins.cpp ask_options).
                         MenuItem {
                             visible: !model.group && !Pins.isRecycleBin(model.path)
                             text: dTr("Options...")

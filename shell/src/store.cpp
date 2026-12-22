@@ -418,6 +418,78 @@ void set_pin_places(const std::map<std::string, std::string>& all)
         warn("set_pin_places", g_db.error());
 }
 
+// The pins' display names, kept as the folders are.
+namespace {
+std::optional<std::map<std::string, std::string>> g_pin_names;
+
+const std::map<std::string, std::string>& names()
+{
+    if (!g_pin_names)
+    {
+        auto r = qry::PinOptions::AllPinName().run(g_db);
+        std::map<std::string, std::string> all;
+        for (const auto& [path, name] : r.values)
+            if (!name.empty())
+                all[path] = name;
+        if (!read_ok("pin_name", r))
+        {
+            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
+            unread = std::move(all);
+            return unread;
+        }
+        g_pin_names = std::move(all);
+    }
+    return *g_pin_names;
+}
+} // namespace
+
+std::string pin_name(const std::string& path)
+{
+    if (!is_open() || path.empty())
+        return {};
+    const auto& all = names();
+    auto        it  = all.find(path);
+    return it == all.end() ? std::string() : it->second;
+}
+
+void set_pin_name(const std::string& path, const std::string& name)
+{
+    if (!is_open() || path.empty())
+        return;
+    g_pin_names.reset();
+    dil::sql::Transaction t(g_db);
+    auto r = qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db);
+    if (!r.success)
+        warn("set_pin_name", r.summary());
+    if (name.empty())
+        qry::PinOptions::DropEmptyPinOptions().run(g_db);
+    if (!t.commit())
+        warn("set_pin_name", g_db.error());
+}
+
+std::map<std::string, std::string> pin_names()
+{
+    if (!is_open())
+        return {};
+    return names();
+}
+
+void set_pin_names(const std::map<std::string, std::string>& all)
+{
+    if (!is_open())
+        return;
+    g_pin_names.reset();
+    dil::sql::Transaction t(g_db);
+    if (!cleared(t, "set_pin_names", qry::PinOptions::ClearPinNames().run(g_db)))
+        return;
+    for (const auto& [path, name] : all)
+        if (!path.empty() && !name.empty())
+            said_if_not("set_pin_names", qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
+    qry::PinOptions::DropEmptyPinOptions().run(g_db);
+    if (!t.commit())
+        warn("set_pin_names", g_db.error());
+}
+
 void note_launch(const std::string& path)
 {
     if (!is_open() || path.empty())

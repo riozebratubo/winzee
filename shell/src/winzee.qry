@@ -134,6 +134,13 @@ Database {
         version: 11
         sql: "CREATE TABLE IF NOT EXISTS pick(k TEXT PRIMARY KEY, score REAL NOT NULL, last INTEGER NOT NULL)"
     }
+
+    // A pinned app's display name (its Options' "Name"): "" for the one
+    // Winzee gives it, else the user's own.
+    Migration {
+        version: 12
+        sql: "ALTER TABLE pin_option ADD COLUMN name TEXT NOT NULL DEFAULT ''"
+    }
 }
 
 // What has been changed from the defaults (src/settings.cpp's table): a value
@@ -256,8 +263,22 @@ PinOptions {
         returns: changes
     }
 
+    AllPinName {
+        query: "SELECT path, name FROM {{table}} WHERE name <> ''"
+        returns: map string -> string
+    }
+
+    SetPinName {
+        property string path
+        property string name
+        require path != "" "an option needs the pin's path"
+        query: "INSERT INTO {{table}}(path, open_in, name) VALUES ({path}, '', {name})
+                ON CONFLICT(path) DO UPDATE SET name = excluded.name"
+        returns: changes
+    }
+
     // Every pin's one option taken off at once (a backup's import writes
-    // them whole), the other kept.
+    // them whole), the others kept.
     ClearPinOpenIns {
         query: "UPDATE {{table}} SET open_in = ''"
         returns: changes
@@ -268,9 +289,14 @@ PinOptions {
         returns: changes
     }
 
+    ClearPinNames {
+        query: "UPDATE {{table}} SET name = ''"
+        returns: changes
+    }
+
     // The rows with no option left.
     DropEmptyPinOptions {
-        query: "DELETE FROM {{table}} WHERE open_in = '' AND place = ''"
+        query: "DELETE FROM {{table}} WHERE open_in = '' AND place = '' AND name = ''"
         returns: changes
     }
 }

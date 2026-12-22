@@ -110,21 +110,22 @@ global Pins controller
     function nameAnswered(ticket: int, text: string)
 
     // A pinned app's Options window (ui/pinoptions.dil), opened for a pinned
-    // path (a bar pin, an app of a group). savedDir: the "Open in" folder
+    // path (a bar pin, an app of a group). shownName: its name now, the
+    // user's own or the default; defaultName: the one Winzee gives it. savedDir: the "Open in" folder
     // saved ("" none); savedPlace: its "Window" layout saved, the
     // drop-down's index (src/pins.cpp kPlaces); defaultDir: where it starts
     // without one (its program's folder, a shortcut's Start in), the field's
     // placeholder; canOpenIn false for what starts in no folder (a packaged app).
     function askOptions(path: string)
-    signal optionsAsked(ticket: int, heading: string, savedDir: string, savedPlace: int, defaultDir: string, canOpenIn: bool)
+    signal optionsAsked(ticket: int, heading: string, shownName: string, defaultName: string, savedDir: string, savedPlace: int, defaultDir: string, canOpenIn: bool)
     // ...defaultDir and canOpenIn as a worker learned them from the disk, after
     // the ask (a shortcut's Start in).
     signal optionsFolderLearned(ticket: int, defaultDir: string, canOpenIn: bool)
     // ...its Browse: Windows' folder picker, and the folder picked.
     function browseOpenIn(ticket: int, start: string)
     signal openInBrowsed(ticket: int, dir: string)
-    // OK (ok) or Cancel.
-    function optionsAnswered(ticket: int, ok: bool, dir: string, place: int)
+    // OK (ok) or Cancel. A `name` that is the default, or empty, is saved as none.
+    function optionsAnswered(ticket: int, ok: bool, name: string, dir: string, place: int)
 
     // A pinned group's Options window (ui/groupoptions.dil): its options as saved.
     function groupOptions(group: PinRef)

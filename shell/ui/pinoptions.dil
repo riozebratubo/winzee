@@ -1,6 +1,8 @@
 // A pinned app's Options window (its menu's "Options...", src/pins.cpp
 // ask_options): shown each time Pins.optionsAsked says so, titled with the
-// app's name. Two options. "Open in": the folder the app starts in; left
+// app's name. Three options. "Name": the name the pin shows, filled in with
+// the one it has; left as the default, or emptied, the pin keeps following
+// the app's own. "Open in": the folder the app starts in; left
 // empty, it starts in its own (its program's folder, or a shortcut's Start
 // in), which the empty field shows. "Window": where its window goes when it
 // starts from the pin -- as the app places it (the first choice, the launch
@@ -17,7 +19,7 @@ PinOptionsWindow : Window {
 
     title: opts.askTitle
     width: 520
-    height: 300
+    height: 380
     minimumWidth: 400
     // Tall enough for its texts at the text size set (fit()).
     minimumHeight: fields.y + fields.height + 20 + buttons.height + 14
@@ -27,19 +29,23 @@ PinOptionsWindow : Window {
 
     // The ask open now (Pins.optionsAsked): its ticket, passed back with the
     // answer, and what it said that comes later or the window reads (its
-    // title, the folder it starts in by default, whether it starts in one).
-    // The saved folder and place are written to the controls by begin().
+    // title, its default name, the folder it starts in by default, whether it
+    // starts in one). The name, the saved folder and place are written to the controls by begin().
     property int    askTicket: 0
     property string askTitle: ""
+    property string askDefaultName: ""
     property string askDefault: ""
     property bool   askCanOpenIn: true
     Connections {
         target: Pins
-        onOptionsAsked: { opts.begin(ticket, heading, savedDir, savedPlace, defaultDir, canOpenIn) }
+        onOptionsAsked: { opts.begin(ticket, heading, shownName, defaultName, savedDir, savedPlace, defaultDir, canOpenIn) }
         // Learned after the ask (src/pins.cpp ask_options' worker).
         onOptionsFolderLearned: {
             if (ticket != opts.askTicket) { return }
             opts.askDefault = defaultDir
+            // The folder's field about to be disabled under the keyboard: a
+            // disabled field takes none, and Enter and Escape did nothing.
+            if (!canOpenIn && openIn.activeFocus) { appName.forceActiveFocus() }
             opts.askCanOpenIn = canOpenIn
         }
         // A folder picked with Browse.
@@ -50,33 +56,25 @@ PinOptionsWindow : Window {
         }
     }
 
-    // Shown: the saved folder filled in, ready to type over -- or, for an app
-    // that starts in no folder (its field disabled), the keyboard on the
-    // Window drop-down: a disabled field took none, and Enter and Escape did
-    // nothing.
-    function begin(ticket: int, heading: string, savedDir: string, savedPlace: int, dflt: string, can: bool) {
+    // Shown: the saved options filled in, the name ready to type over.
+    function begin(ticket: int, heading: string, shown: string, dfltName: string, savedDir: string, savedPlace: int, dflt: string, can: bool) {
         opts.answered = false
         opts.askTicket = ticket
         opts.askTitle = heading
+        opts.askDefaultName = dfltName
         opts.askDefault = dflt
         opts.askCanOpenIn = can
         Host.darkTitles(Look.dark)
         opts.show()
         opts.raise()
         opts.requestActivate()
+        appName.text = shown
         openIn.text = savedDir
         place.currentIndex = savedPlace
         opts.fit()
-        if (can) {
-            openIn.selectAll()
-            openIn.forceActiveFocus()
-        } else {
-            place.forceActiveFocus()
-        }
+        appName.selectAll()
+        appName.forceActiveFocus()
     }
-    // Learned after begin(): the field disabled under the keyboard, which
-    // goes to the drop-down.
-    onAskCanOpenInChanged: { if (!opts.askCanOpenIn) { place.forceActiveFocus() } }
 
     // Tall enough for its texts at the text size set (Cfg.fontPx, up to
     // 28 px): placed at fixed heights they ran into each other from ~20 px.
@@ -91,14 +89,14 @@ PinOptionsWindow : Window {
     }
     function finish(ok: bool) {
         opts.answered = true
-        Pins.optionsAnswered(opts.askTicket, ok, openIn.text, place.currentIndex)
+        Pins.optionsAnswered(opts.askTicket, ok, appName.text, openIn.text, place.currentIndex)
         opts.hide()
     }
     // Closed from its title bar: as Cancel.
     onClosing: (close) => {
         if (!opts.answered) {
             opts.answered = true
-            Pins.optionsAnswered(opts.askTicket, false, "", 0)
+            Pins.optionsAnswered(opts.askTicket, false, "", "", 0)
         }
     }
 
@@ -114,6 +112,23 @@ PinOptionsWindow : Window {
             y: 16
             width: opts.width - 36
             spacing: 6
+
+            Text {
+                text: dTr("Name:")
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textPrimary
+            }
+            TextField {
+                id: appName
+                width: fields.width
+                // The name it has when left empty.
+                placeholderText: opts.askDefaultName
+                font.pixelSize: Cfg.fontPx
+                onAccepted: { opts.finish(true) }
+                Keys.onEscapePressed: { opts.finish(false) }
+            }
+
+            Item { width: 1; height: 10 }   // between two options
 
             Text {
                 text: dTr("Open in:")
@@ -150,7 +165,7 @@ PinOptionsWindow : Window {
                 color: Theme.textSecondary
             }
 
-            Item { width: 1; height: 10 }   // between the two options
+            Item { width: 1; height: 10 }   // between two options
 
             Text {
                 text: dTr("Window:")

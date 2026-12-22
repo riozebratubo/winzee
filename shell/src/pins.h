@@ -179,13 +179,14 @@ void remove_from_group(const std::string& screen, int group_index, const std::st
 
 // A pinned app's Options window (ui/pinoptions.dil; Pins.optionsAsked):
 // opened for the path it is pinned as (a bar pin, an app of a group). Its
-// options: "Open in", the folder it starts in ("" for its own); "Window",
+// options: "Name", its display name (one left as the default, or emptied, is
+// saved as none); "Open in", the folder it starts in ("" for its own); "Window",
 // its window's layout (`place`, the drop-down's index: as it opens,
 // maximized, left/right/top/bottom half). options_answered() is its OK (ok)
 // or Cancel; browse_open_in() is Windows' folder picker, its pick handed back
 // as Pins.openInBrowsed. All by the ask's ticket, as the name window's.
 void ask_options(const std::string& path);
-void options_answered(int ticket, bool ok, const std::string& open_in, int place);
+void options_answered(int ticket, bool ok, const std::string& name, const std::string& open_in, int place);
 void browse_open_in(int ticket, const std::string& start);
 
 // Rows made again (their icon sources too): after "Rebuild icon cache".
