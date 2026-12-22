@@ -1,0 +1,11 @@
+{
+  "version": "1.3.0",
+  "dil": "local",
+  "platforms": ["windows"],
+  "name": "Winzee",
+  "id": "winzee_shell",
+  "description": "Winzee shell",
+  "single_instance": true,
+  "min_size": [320, 240],
+  "default_size": [900, 640]
+}

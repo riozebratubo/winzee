@@ -1,0 +1,2539 @@
+// One bar: docked to an edge of one monitor (DIL's AppBarWindow),
+// reserving its strip as Windows' taskbar does -- or floating.
+//
+// Horizontal (top, bottom, floating): start, pins and task buttons in a row
+// from the left, the tray, language and clock at the right. Vertical (left,
+// right): the same down a column from the top, the tray (wrapping), language
+// and clock stacked at the bottom. "Along" below is the bar's main axis: x
+// on a horizontal bar, y on a vertical one.
+
+native {
+#include "src/pins.h"
+#include "src/tasks.h"
+#include "src/tray.h"
+}
+
+import "globals.dil"
+import "api_clock.dil"
+import "api_jumps.dil"
+import "api_tasks.dil"
+import "taskbutton.dil"
+import "taskghost.dil"
+import "traybutton.dil"
+import "windowmenu.dil"
+import "groupapp.dil"
+import "api_host.dil"
+import "api_pins.dil"
+import "api_apps.dil"
+import "api_tray.dil"
+
+BarWindow : AppBarWindow {
+    id: bar
+
+    required property int screenIndex
+
+    // The monitors change while the shell runs (one plugged in or out, a
+    // sleep with them off): the bar is the one of the screen at its index for
+    // as long as there is one -- `there` -- and hidden, its strip given back,
+    // while there is none (`wanted`); it comes back with the monitor. The
+    // host makes a bar for an index new to it (shell.dil). While it is not
+    // there it reads the first screen, never past the list's end.
+    property bool there: bar.screenIndex < Application.screens.length
+    property int  screenAt: bar.there ? bar.screenIndex : 0
+
+    // Its monitor's name ("\\.\DISPLAY1"): which windows its buttons show.
+    property string screenName: Application.screens[bar.screenAt].name
+    property model<TaskRow> tasks bind "wz::tasks::rows_for(screenName_)"
+    property model<PinRow>  pins bind "wz::pins::rows_for(screenName_)"
+    // Task buttons that left, shrinking away (taskghost.dil).
+    property model<TaskGhost> ghosts bind "wz::tasks::ghosts_for(screenName_)"
+
+    // Winzoo's TaskbarPosition: 0 top, 1 bottom, 2 left, 3 right, 4 floating.
+    readonly property bool vertical: Cfg.vertical
+    readonly property bool floating: Cfg.position == BarPosition.Floating
+    // How long the bar is along its main axis.
+    readonly property real along: bar.vertical ? bar.height : bar.width
+
+    // Pins: square, the bar's thickness. A drag reorders them as the task
+    // buttons are: the pin taken (dragFrom) follows the pointer, the pins it
+    // passes step aside (pinShift), and it takes the place it is let go at
+    // (dragTo). (It was a dimmed pin and a marker line; the user's choice.)
+    property real pinSize: Cfg.thickness.value - 4
+    property real pinStep: bar.pinSize + Cfg.pinnedSpacing.value   // a pin and the gap after it
+    property int  dragFrom: -1
+    property int  dragTo: -1
+    // A dragged app over the middle of a group's pin: let go, it goes in.
+    property int  dragInto: -1
+    // The pin dragged (its token), and the pins' number followed: one that
+    // goes while it is dragged (unpinned from another bar, or stepping aside
+    // as its app's window comes) takes its press with it, and nothing said
+    // the drag was over -- the pins it had passed stayed stepped aside, and an
+    // auto-hide bar stayed in sight, until the next drag ended. The same for a task
+    // button (its window closed) and a tray icon.
+    property string dragToken: ""
+    function endPinDrag() {
+        bar.dragFrom = -1
+        bar.dragTo = -1
+        bar.dragInto = -1
+        bar.dragToken = ""
+    }
+    property int pinCount: bar.pins.count
+    onPinCountChanged: {
+        if (bar.dragToken == "") { return }
+        let i = 0
+        while (i < bar.pins.count) {
+            if (bar.pins.get(i).token == bar.dragToken) { return }
+            i = i + 1
+        }
+        bar.endPinDrag()
+    }
+    property string taskDragKey: ""
+    function endTaskDrag() {
+        stackDwellTimer.stop()
+        bar.taskIntoCandidate = -1
+        bar.taskDragFrom = -1
+        bar.taskDragTo = -1
+        bar.taskDragInto = -1
+        bar.taskDragKey = ""
+    }
+    property int taskCount: bar.tasks.count
+    onTaskCountChanged: {
+        if (bar.taskDragKey == "") { return }
+        let i = 0
+        while (i < bar.tasks.count) {
+            if (bar.tasks.get(i).key == bar.taskDragKey) { return }
+            i = i + 1
+        }
+        bar.endTaskDrag()
+    }
+    property int trayCount: bar.trays.count
+    onTrayCountChanged: {
+        if (bar.trayDragKey == "") { return }
+        let i = 0
+        while (i < bar.trays.count) {
+            if (bar.trays.get(i).key == bar.trayDragKey) { return }
+            i = i + 1
+        }
+        bar.trayDragKey = ""
+    }
+    // Files dragged in from Explorer onto the pins (pinDrop): whether one is
+    // over them, and the gap (0..pins.count, a row place) it would go in.
+    // With no pins, the area opens one pin's room while a drag is over it.
+    property bool fileDragOver: false
+    property int  fileDropTo: -1
+    // More pins than fit along the bar (many of them, or a left or right bar):
+    // the last ones go behind a "more" button after the last one shown
+    // (pinMore), a menu of them -- as the task buttons' "+N". They were all
+    // drawn, on over the task buttons, the tray and the clock, and the task
+    // buttons' room went below nothing. The task buttons
+    // always keep room for one button and their own "+N" (pinTaskMin).
+    property real pinTaskMin: 2 * ((bar.vertical ? bar.taskLen : Cfg.minButtonWidth.value) + Cfg.taskButtonSpacing.value)
+    property int  pinFits: bar.pinStep > 0
+        ? Math.max(0, Math.floor((bar.along - bar.startLen - bar.rightWidth - 16 - bar.pinTaskMin - 6) / bar.pinStep))
+        : 0
+    property int  pinShown: pins.count <= bar.pinFits ? pins.count : Math.max(0, bar.pinFits - 1)
+    property int  pinOverflow: pins.count - bar.pinShown
+    property real pinsWidth: pins.count > 0 ? (bar.pinShown + (bar.pinOverflow > 0 ? 1 : 0)) * bar.pinStep + 6
+                           : bar.fileDragOver ? bar.pinStep + 6 : 0
+    // The gap between pins nearest `rowX` (pixels from the pins' start).
+    function pinGap(rowX: real) -> int {
+        return Math.max(0, Math.min(bar.pinShown, Math.round(rowX / bar.pinStep)))
+    }
+
+    // winzoo's sizing: the buttons share the room between the pins and the
+    // clock, each within minButtonWidth..maxButtonWidth (along the bar).
+    property real startLen: bar.vertical ? start.height : start.width
+    // (Never below nothing: a bar shorter than its far end alone gave the
+    // buttons' row a negative size.)
+    property real taskRoom: Math.max(0, bar.along - bar.startLen - bar.pinsWidth - bar.rightWidth - 16)
+    // What the far end takes along the bar: the clock and the language (the
+    // tray and its chevron join them).
+    property real rightWidth: bar.vertical
+        ? clockBox.height + langBox.height + (trayRow.visible ? trayRow.height + 4 : 0) + trayChevron.height
+        : (Cfg.showClock ? Cfg.clockWidth.value : 0) + langBox.width + (trayRow.visible ? trayRow.width + 4 : 0)
+          + trayChevron.width + (Cfg.showRightClickGap ? 20 : 0)
+    // A task button's size along a vertical bar (across a horizontal one it
+    // shares the room).
+    property real taskLen: Cfg.thickness.value - 4
+    property model<TrayRow> trays bind "wz::tray::rows_for(screenName_)"
+    property model<TrayRow> overflow bind "wz::tray::overflow_for(screenName_)"
+    // The keyboard in the notification area (Win+B, src/tray.cpp): this bar's
+    // while Tray.keyboardScreen names it -- the bar activated, the keyboard
+    // given to trayKeys (its Keys), `trayKeyAt` the icon it is on (-1 none),
+    // outlined (traybutton.dil `keyed`) -- or `trayKeyChevron`, on the
+    // overflow's chevron, which the keys reach before the first icon: Enter
+    // opens the overflow, whose icons the arrows then walk (`overKeyAt`, -1
+    // while it was opened by the mouse). Each Win+B (keyboardAsks) takes the
+    // keyboard again.
+    readonly property bool trayKeyed: Tray.keyboardScreen != "" && Tray.keyboardScreen == bar.screenName
+    property int  trayKeyAt: -1
+    // trayKeyAt within the icons there are now: the one outlined and the one
+    // the keys act on, the same -- icons going while the tray had the
+    // keyboard left trayKeyAt past the last, outlining none while Enter
+    // acted on the last.
+    readonly property int trayKeyIcon: bar.trayKeyAt < 0 || bar.trays.count == 0 ? -1
+                                       : Math.min(bar.trays.count - 1, bar.trayKeyAt)
+    property bool trayKeyChevron: false
+    property int  overKeyAt: -1
+    property int  trayKeyAsks: Tray.keyboardAsks
+    onTrayKeyAsksChanged: { bar.takeTrayKeyboard() }
+    onTrayKeyedChanged: {
+        if (!bar.trayKeyed) {
+            bar.trayKeyAt = -1
+            bar.trayKeyChevron = false
+            bar.overKeyAt = -1
+        }
+    }
+    function takeTrayKeyboard() {
+        if (!bar.trayKeyed) { return }
+        if (bar.trays.count == 0 && !trayChevron.visible) { return }
+        if (bar.trays.count == 0) {
+            bar.trayKeyChevron = true
+            bar.trayKeyAt = -1
+        } else if (!bar.trayKeyChevron && (bar.trayKeyAt < 0 || bar.trayKeyAt >= bar.trays.count)) {
+            bar.trayKeyAt = 0
+        }
+        bar.requestActivate()
+        trayKeys.forceActiveFocus()
+    }
+    // The keyboard moved to stop `to`: -1 the chevron (when it is there),
+    // 0.. the icons; past either end, round to the other.
+    function trayKeyGo(to: int) {
+        let n = bar.trays.count
+        let lo = trayChevron.visible ? -1 : 0
+        let t = to
+        if (t < lo) { t = n - 1 }
+        else if (t > n - 1) { t = lo }
+        if (t < 0 && !trayChevron.visible) { t = 0 }
+        bar.trayKeyChevron = t < 0
+        bar.trayKeyAt = t
+    }
+    // The overflow opened from the keyboard, the keys on its first icon.
+    function openOverflowByKey() {
+        if (bar.overflow.count == 0) { return }
+        bar.overKeyAt = 0
+        if (bar.vertical) { overflowMenu.popup(0, 0) } else { overflowMenu.open() }
+        // The grid takes the keys once the menu is up. A Menu takes them for
+        // itself as it opens, inside open() (DIL's menu.dil dil_afterOpen):
+        // done by the time open() is back, so the grid asks right after it --
+        // no timer to guess how long that takes (it was 30 ms).
+        overflowGrid.forceActiveFocus()
+    }
+    // A tray icon being dragged on the bar: which, and where (trayRow's x).
+    property string trayDragKey: ""
+    property int    trayDragFrom: -1
+    property real   trayDragX: 0
+    property real   trayDragY: 0
+    property real   trayPitch: Cfg.trayIconSize.value + 2 * Cfg.trayIconPadding.value + 4 + Cfg.trayIconMargin.value
+    // On a vertical bar: icons across, and each one's height (with its gap).
+    property int    trayCols: Math.max(1, Math.floor(bar.width / bar.trayPitch))
+    // A tray icon's cell down a vertical bar or in the overflow: the icon,
+    // its padding both sides (trayIconPadding, as across the bar), and some
+    // air; cells trayIconMargin apart.
+    property real   trayCellH: Cfg.trayIconSize.value + 2 * Cfg.trayIconPadding.value + 10
+    // Where a drop at (x, y) in the tray's row or grid would put the icon.
+    function traySlot(x: real, y: real) -> int {
+        let i = bar.vertical
+            ? Math.floor(y / (bar.trayCellH + Cfg.trayIconMargin.value)) * bar.trayCols + Math.floor(x / bar.trayPitch)
+            : Math.floor(x / bar.trayPitch)
+        return Math.max(0, Math.min(bar.trays.count - 1, i))
+    }
+
+    // The pin at `row` of the bar's row, named for a Pins call (api_pins.dil
+    // PinRef): row places are not saved-list places (pins left out shift them).
+    function pinRef(row: int) -> PinRef {
+        return PinRef { screen: bar.screenName, at: bar.pins.get(row).at, token: bar.pins.get(row).token }
+    }
+
+    // The group a drag at `rowX` is over the middle of (the outer quarters
+    // still reorder), when the pin dragged is an app; -1 otherwise.
+    function pinInto(rowX: real) -> int {
+        let i = Math.floor(rowX / bar.pinStep)
+        if (i < 0 || i >= bar.pinShown || i == bar.dragFrom) { return -1 }
+        if (bar.dragFrom < 0 || bar.dragFrom >= pins.count) { return -1 }
+        if (pins.get(bar.dragFrom).group || !pins.get(i).group) { return -1 }
+        let inPin = rowX - i * bar.pinStep
+        return (inPin > bar.pinSize * 0.25 && inPin < bar.pinSize * 0.75) ? i : -1
+    }
+
+    // Where a drag with the pointer at `rowX` (pixels from the pins' start)
+    // puts the pin that was at `from`: before the pin the pointer is on when
+    // on its first half, after it on its second half (taskSlot's rule).
+    function pinSlot(rowX: real, from: int) -> int {
+        if (bar.pinStep <= 0) { return from }
+        let i = Math.max(0, Math.min(bar.pinShown - 1, Math.floor(rowX / bar.pinStep)))
+        if (i == from) { return from }
+        let after = rowX - i * bar.pinStep >= bar.pinSize * 0.5
+        if (i > from) { return after ? i : i - 1 }
+        return after ? i + 1 : i
+    }
+    // How far the pin at `i` steps aside while the one at `from` is dragged
+    // to `to` (none while the dragged app is held over a group, to go in).
+    function pinShift(i: int, from: int, to: int, into: int) -> real {
+        if (into >= 0 || from < 0 || to < 0 || i == from) { return 0 }
+        if (to > from && i > from && i <= to) { return -bar.pinStep }
+        if (to < from && i >= to && i < from) { return bar.pinStep }
+        return 0
+    }
+    // A file dragged over a pin's middle half (fileDropOn): let go, an app
+    // opens the files, a group takes them in as apps. -1: between pins.
+    property int fileDropOn: -1
+    // A file dragged over the task buttons: the button it is on (its key, ""
+    // none). Once it has rested there for Windows' hover time (taskDwell),
+    // that button's window comes forward, as on Windows' own taskbar -- the
+    // file is then dropped into the window itself.
+    property string taskFileOver: ""
+    function taskFileFollow(along: real) {
+        let i = bar.taskStep > 0 ? Math.floor(along / bar.taskStep) : -1
+        let key = i >= 0 && i < bar.taskShown ? bar.tasks.get(bar.rowAt(i, bar.swapIn, bar.taskShown)).key : ""
+        if (key == bar.taskFileOver) { return }
+        bar.taskFileOver = key
+        taskDwell.stop()
+        if (key != "") {
+            // Read at each start: Tasks.mouseHoverTime() depends on nothing
+            // the binding could follow, so bound it was read once, and a
+            // hover time changed in Windows since was never seen.
+            taskDwell.interval = Tasks.mouseHoverTime()
+            taskDwell.start()
+        }
+    }
+    Timer {
+        id: taskDwell
+        interval: 400
+        repeat: false
+        onTriggered: { if (bar.taskFileOver != "") { Tasks.bringForward(bar.taskFileOver) } }
+    }
+    // A file drag at `along` (from the pins' start): onto a pin, or a gap.
+    function fileFollow(along: real) {
+        bar.fileDropOn = bar.pinUnder(along)
+        bar.fileDropTo = bar.fileDropOn >= 0 ? -1 : bar.pinGap(along)
+    }
+    function pinUnder(rowX: real) -> int {
+        let i = Math.floor(rowX / bar.pinStep)
+        if (i < 0 || i >= bar.pinShown) { return -1 }
+        // The Recycle Bin's pin takes a drop anywhere on it: on its outer
+        // quarters the files were pinned beside it, not put in it.
+        if (!bar.pins.get(i).group && Pins.isRecycleBin(bar.pins.get(i).path)) { return i }
+        let inPin = rowX - i * bar.pinStep
+        return (inPin > bar.pinSize * 0.25 && inPin < bar.pinSize * 0.75) ? i : -1
+    }
+    // The task buttons' places along the row: `taskStep` is a button and the
+    // gap after it -- a real number, each button's edges rounded where they
+    // fall (taskEdge), so the pixels a whole division leaves are shared one
+    // to a button. (Each button was floor(room / n) wide: up to n - 1 pixels
+    // and a gap were left over at the row's end.)
+    //
+    // More buttons than fit at their smallest: the last ones go behind a
+    // "+N" button at the row's end (taskMore), a menu of them -- they were
+    // cut off, out of reach of the mouse. "+N" takes a
+    // place at the same step as the buttons: the buttons keep their size as
+    // it comes and goes (they dropped to minButtonWidth as it came, and grew
+    // again as it went, each time one window too many opened or closed).
+    property real taskMinStep: (bar.vertical ? bar.taskLen : Cfg.minButtonWidth.value) + Cfg.taskButtonSpacing.value
+    property int  taskFits: bar.taskMinStep > 0 ? Math.max(1, Math.floor((bar.taskRoom + Cfg.taskButtonSpacing.value) / bar.taskMinStep)) : 1
+    // ...told to src/tasks.cpp as it changes (0 while this bar is not up): an
+    // app's windows are combined while the buttons no longer fit
+    // (Cfg.combineTaskButtons, "when the bar is full"). How many fit does not
+    // depend on how many there are, so combining never changes it back.
+    // Told only while its monitor is there, and again as that monitor's name
+    // changes: with the monitor gone the bar reads the first screen's name
+    // (screenAt), and its 0 was told under it -- the primary bar's own fit
+    // overwritten, nothing combining there until its width next changed.
+    // src/tasks.cpp counts only the names that are monitors now.
+    readonly property int taskFitsTold: bar.wanted ? bar.taskFits : 0
+    function tellFits() {
+        if (bar.there) { Tasks.barFits(bar.screenName, bar.taskFitsTold) }
+    }
+    onTaskFitsToldChanged: { bar.tellFits() }
+    onScreenNameChanged: { bar.tellFits() }
+    property int  taskShown: tasks.count <= bar.taskFits ? tasks.count : Math.max(0, bar.taskFits - 1)
+    property int  taskOverflow: tasks.count - bar.taskShown
+    property int  taskPlaces: bar.taskShown + (bar.taskOverflow > 0 ? 1 : 0)
+    // The step the room allows: the room shared by the places, up to
+    // maxButtonWidth each (a vertical bar's buttons are taskLen long).
+    property real taskFitStep: bar.vertical ? bar.taskMinStep
+        : bar.taskPlaces > 0 ? Math.min(Cfg.maxButtonWidth.value + Cfg.taskButtonSpacing.value,
+                                        (bar.taskRoom + Cfg.taskButtonSpacing.value) / bar.taskPlaces)
+        : 0
+    // Held while the pointer is on the buttons (as Windows 10's taskbar and
+    // a browser's tabs): they may get narrower -- a window opened must fit --
+    // but no wider. A window closed from its button (a middle click, Close
+    // in its menu) leaves the next one sliding in under the pointer, not all
+    // of them widening at once with the pointer then on another button, or
+    // between two. The pointer gone from the row, they spread out again.
+    // Events only: the pointer in and out (taskHover), the room's step
+    // changing.
+    // (Cfg.adaptiveButtonSizes; off, the buttons resize at once.)
+    property bool taskHolding: false
+    property real taskHeldStep: 0
+    property bool taskHovered: taskHover.hovered && Cfg.adaptiveButtonSizes
+    onTaskHoveredChanged: {
+        bar.taskHolding = bar.taskHovered
+        bar.taskHeldStep = bar.taskFitStep
+    }
+    onTaskFitStepChanged: {
+        if (bar.taskHolding && (bar.taskHeldStep <= 0 || bar.taskFitStep < bar.taskHeldStep)) {
+            bar.taskHeldStep = bar.taskFitStep
+        }
+    }
+    property real taskStep: bar.taskHolding && bar.taskHeldStep > 0 ? Math.min(bar.taskHeldStep, bar.taskFitStep)
+                                                                     : bar.taskFitStep
+    // A button's width (its length along a vertical bar is taskLen), for the
+    // drags' arithmetic; drawn, each button is between its rounded edges.
+    property real taskWidth: Math.max(0, bar.taskStep - Cfg.taskButtonSpacing.value)
+    // The step drawn: eased to a new one, so the row spreads out or closes
+    // up instead of jumping (the buttons' places along it ease too:
+    // TaskButton's rowPlace) -- Cfg.animateTaskButtons, over
+    // Cfg.taskButtonAnimationMs. Off, the step itself: nothing eased is read,
+    // so an easing under way as it was switched off is not seen either.
+    property real taskEasedStep: bar.taskStep
+    Behavior on taskEasedStep {
+        enabled: Cfg.animateTaskButtons
+        NumberAnimation { duration: Cfg.taskButtonAnimationMs.value; easing.type: Easing.OutCubic }
+    }
+    property real taskShownStep: Cfg.animateTaskButtons ? bar.taskEasedStep : bar.taskStep
+    // Where the button at (eased) place `p` starts along the row; it ends a
+    // gap before place p + 1 starts.
+    function taskEdge(p: real, step: real) -> real { return Math.round(p * step) }
+    // A task button dropped elsewhere in the row (Tasks.move): the buttons go
+    // straight to their new places -- the dragged one is drawn there already,
+    // and the ones it passed were stepped aside (shift); easing from their
+    // old places drew them back there first. Cleared by the first button
+    // moved (its rowPlace changed), at the top of the frame after the move.
+    property bool taskSnap: false
+    // Buttons that left, shrinking away (animateButtonOpenClose, the ghosts,
+    // taskghost.dil): the share of their length still drawn, 1 -> 0 over
+    // buttonOpenCloseMs, one clock for the batch and for the buttons after
+    // them -- each of those drawn `ghostShare` of a place further on for each
+    // ghost before it (ghostsBefore), so they close up exactly as the ghosts
+    // shrink. Their own move to their new places is not eased meanwhile
+    // (taskSnap): the shift is the move. Started as the batch comes
+    // (Tasks.ghostsCame, before the rows go: in the same frame); done, the
+    // ghosts are let go (Tasks.ghostsGone).
+    property real ghostShare: 0
+    // Read again as the ghosts change: ghostsBefore reads their rows.
+    property int  ghostTick: 0
+    NumberAnimation {
+        id: ghostShrink
+        target: bar
+        property: "ghostShare"
+        from: 1
+        to: 0
+        duration: Cfg.buttonOpenCloseMs.value
+        easing.type: Easing.OutCubic
+        onStarted: { bar.taskSnap = false }
+        onFinished: { Tasks.ghostsGone(bar.screenName) }
+    }
+    Connections {
+        target: Tasks
+        onGhostsCame: {
+            if (monitor != bar.screenName) { return }
+            bar.ghostShare = 1
+            bar.ghostTick = bar.ghostTick + 1
+            bar.taskSnap = true
+            ghostShrink.restart()
+        }
+    }
+    // Buttons that came (animateButtonOpenClose, TaskArrival): the share of
+    // their length drawn, 0 -> 1 over buttonOpenCloseMs, one clock for the
+    // batch and for the buttons after them -- each of those drawn
+    // 1 - arriveShare of a place back for each new one before it
+    // (arrivalsBefore), so they move aside exactly as the new ones grow. Their
+    // own move to their new places is not eased meanwhile (taskSnap). (A new
+    // button grew on a clock of its own while the ones after it slid aside on
+    // taskButtonAnimationMs: the room opened at once and the button grew
+    // into it afterwards.) Started as the batch comes (Tasks.buttonsCame,
+    // before the rows do: in the same frame); done, the batch is let go
+    // (Tasks.arrivalsDone).
+    property model<TaskArrival> arrivals bind "wz::tasks::arrivals_for(screenName_)"
+    property real arriveShare: 1
+    property int  arriveTick: 0
+    NumberAnimation {
+        id: arriveGrow
+        target: bar
+        property: "arriveShare"
+        from: 0
+        to: 1
+        duration: Cfg.buttonOpenCloseMs.value
+        easing.type: Easing.OutCubic
+        onStarted: { bar.taskSnap = false }
+        onFinished: { Tasks.arrivalsDone(bar.screenName) }
+    }
+    Connections {
+        target: Tasks
+        onButtonsCame: {
+            if (monitor != bar.screenName) { return }
+            bar.arriveShare = 0
+            bar.arriveTick = bar.arriveTick + 1
+            bar.taskSnap = true
+            arriveGrow.restart()
+        }
+    }
+    // animateButtonOpenClose switched off: a batch growing or shrinking ends
+    // now -- the new buttons whole, the ghosts gone, nothing shifted -- as if
+    // there had been none (no new batch comes while it is off: src/tasks.cpp).
+    property bool openCloseOn: Cfg.animateButtonOpenClose
+    onOpenCloseOnChanged: {
+        if (bar.openCloseOn) { return }
+        ghostShrink.stop()
+        arriveGrow.stop()
+        bar.ghostShare = 0
+        bar.arriveShare = 1
+        bar.taskSnap = false
+        Tasks.ghostsGone(bar.screenName)
+        Tasks.arrivalsDone(bar.screenName)
+    }
+    // How many of the batch came before place `i` (strictly before it).
+    function arrivalsBefore(i: int, tick: int, n: int) -> int {
+        let c = 0
+        let k = 0
+        while (k < bar.arrivals.count) {
+            if (bar.arrivals.get(k).at < i) { c = c + 1 }
+            k = k + 1
+        }
+        return c
+    }
+    // Whether the button at place `i` is one of the batch growing in.
+    function arriving(i: int, tick: int, n: int) -> bool {
+        let k = 0
+        while (k < bar.arrivals.count) {
+            if (bar.arrivals.get(k).at == i) { return true }
+            k = k + 1
+        }
+        return false
+    }
+    // How many ghosts are before the button now at `i`: those whose `at`
+    // (the new place of the first button that was after them) is at or
+    // before it.
+    function ghostsBefore(i: int, tick: int, n: int) -> int {
+        let c = 0
+        let k = 0
+        while (k < bar.ghosts.count) {
+            if (bar.ghosts.get(k).at <= i) { c = c + 1 }
+            k = k + 1
+        }
+        return c
+    }
+    // Task buttons dragged (reorderTaskButtons): the one taken and the slot
+    // it would go to.
+    property int  taskDragFrom: -1
+    property int  taskDragTo: -1
+    // Win+T is on a button behind "+N": the "+N" outlined. Read from the rows
+    // as a button's `chosen` changes (chosenTick) or the buttons that fit do,
+    // as moreFlashing is. (It was the chosen button's key, set and cleared by
+    // that button: one that went while chosen -- its window closed with Win
+    // still held -- never cleared it, and "+N" stayed outlined.)
+    // The window in front kept on the row (Cfg.keepFrontButtonShown): when
+    // its button is behind "+N", it takes the last place on the row
+    // (`swapIn`, its row) and the button that had that place (`swapOut`)
+    // goes behind "+N" meanwhile -- first in its menu, the others after it in
+    // their order. The rows' order is the user's still: a place on the row is
+    // a row's index, but for the last place, which holds swapIn. (It showed
+    // only as "+N" lit: the button itself was out of reach.)
+    // Read again as a button's `active` changes or a button moves
+    // (activeTick).
+    property int  frontRow: bar.activeIndex(bar.tasks.count, bar.activeTick)
+    function activeIndex(count: int, tick: int) -> int {
+        let i = 0
+        while (i < count) {
+            if (bar.tasks.get(i).active) { return i }
+            i = i + 1
+        }
+        return -1
+    }
+    property int  swapIn: Cfg.keepFrontButtonShown && bar.taskOverflow > 0 && bar.taskShown > 0
+                          && bar.frontRow >= bar.taskShown ? bar.frontRow : -1
+    property int  swapOut: bar.swapIn >= 0 ? bar.taskShown - 1 : -1
+    // The row at place `p` on the row.
+    function rowAt(p: int, swap: int, shown: int) -> int {
+        return swap >= 0 && p == shown - 1 ? swap : p
+    }
+    // The row of the k-th entry of "+N"'s menu.
+    function moreRow(k: int, swap: int, shown: int) -> int {
+        if (swap < 0) { return shown + k }
+        if (k == 0) { return shown - 1 }
+        let i = shown + k - 1
+        return i >= swap ? i + 1 : i
+    }
+    property int  chosenTick: 0
+    property bool moreChosen: bar.chosenFrom(bar.taskOverflow, bar.swapIn, bar.chosenTick)
+    function chosenFrom(n: int, swap: int, tick: int) -> bool {
+        let k = 0
+        while (k < n) {
+            let i = bar.moreRow(k, swap, bar.taskShown)
+            if (i < bar.tasks.count && bar.tasks.get(i).chosen) { return true }
+            k = k + 1
+        }
+        return false
+    }
+    // A window behind "+N" asks for attention: the "+N" in the attention
+    // colour, as its button would be (it showed nothing: a flashing window
+    // that did not fit went unseen). Read again as a button's flashing
+    // changes (flashTick) or the buttons that fit do.
+    property int  flashTick: 0
+    property bool moreFlashing: bar.flashingFrom(bar.taskOverflow, bar.swapIn, bar.flashTick)
+    function flashingFrom(n: int, swap: int, tick: int) -> bool {
+        let k = 0
+        while (k < n) {
+            let i = bar.moreRow(k, swap, bar.taskShown)
+            if (i < bar.tasks.count && bar.tasks.get(i).flashing) { return true }
+            k = k + 1
+        }
+        return false
+    }
+    // The window in front is behind "+N": the "+N" drawn as the button in
+    // front, as its own would be -- nothing on the row was lit for it.
+    // Read again as a button's `active` changes (activeTick) or
+    // the buttons that fit do.
+    property int  activeTick: 0
+    property bool moreActive: bar.activeFrom(bar.taskOverflow, bar.swapIn, bar.activeTick)
+    function activeFrom(n: int, swap: int, tick: int) -> bool {
+        let k = 0
+        while (k < n) {
+            let i = bar.moreRow(k, swap, bar.taskShown)
+            if (i < bar.tasks.count && bar.tasks.get(i).active) { return true }
+            k = k + 1
+        }
+        return false
+    }
+    // Where a drag with the pointer at `pointer` (from the buttons' start)
+    // puts the button that was at `from`: its new index -- before the button
+    // the pointer is on when on its first half, after it on its second half
+    // (or the gap after it). By the pointer, as stacking is: reordering by the
+    // dragged button's middle disagreed with it, and crossing a button went
+    // before, after, before again.
+    //
+    // Stacking arms only after the pointer rests on a button's middle half
+    // for a moment (stackDwellTimer): a button moved along at an ordinary
+    // pace just reorders, by halves; held still over another's middle, that
+    // one is outlined and a drop stacks them (the user's choice).
+    function taskSlot(pointer: real, from: int) -> int {
+        if (bar.taskStep <= 0) { return from }
+        let i = Math.max(0, Math.min(bar.taskShown - 1, Math.floor(pointer / bar.taskStep)))
+        if (i == from) { return from }
+        let len = bar.vertical ? bar.taskLen : bar.taskWidth
+        let after = pointer - i * bar.taskStep >= len * 0.5
+        if (i > from) { return after ? i : i - 1 }
+        return after ? i + 1 : i
+    }
+    // The button whose middle half the pointer is on now (a stack to be,
+    // once the pointer has rested there), -1 none.
+    property int taskIntoCandidate: -1
+    Timer {
+        id: stackDwellTimer
+        interval: Cfg.stackDragDelay.value
+        repeat: false
+        onTriggered: { if (bar.taskIntoCandidate >= 0) { bar.taskDragInto = bar.taskIntoCandidate } }
+    }
+    // The pointer of a dragged button over the middle half of another
+    // (stackTaskButtons): that one's index, to stack onto; -1 otherwise (the
+    // outer quarters still reorder, as the pins' groups do). The pointer, not
+    // the dragged button's middle: grabbed near its edge, the middle was half
+    // a button off and only reordered.
+    property int  taskDragInto: -1
+    function taskInto(along: real, from: int) -> int {
+        if (!Cfg.stackTaskButtons || bar.taskStep <= 0) { return -1 }
+        let i = Math.floor(along / bar.taskStep)
+        if (i < 0 || i >= bar.taskShown || i == from) { return -1 }
+        let len = bar.vertical ? bar.taskLen : bar.taskWidth
+        let inBtn = along - i * bar.taskStep
+        return (inBtn > len * 0.25 && inBtn < len * 0.75) ? i : -1
+    }
+    // How far the button at `i` steps aside while the one at `from` is
+    // dragged to `to`: the ones between move one place towards `from`.
+    function taskShift(i: int, from: int, to: int) -> real {
+        if (from < 0 || to < 0 || i == from) { return 0 }
+        if (to > from && i > from && i <= to) { return -bar.taskStep }
+        if (to < from && i >= to && i < from) { return bar.taskStep }
+        return 0
+    }
+
+    title: "winzee bar"
+    screen: Application.screens[bar.screenAt]
+    edge: Cfg.position == BarPosition.Top ? AppBarWindow.Top : Cfg.position == BarPosition.Left ? AppBarWindow.Left
+        : Cfg.position == BarPosition.Right ? AppBarWindow.Right : Cfg.position == BarPosition.Floating ? AppBarWindow.Floating
+        : AppBarWindow.Bottom
+    // Left or right with titles: Winzoo's wider bar; else the thickness.
+    thickness: bar.vertical && Cfg.showTitlesOnVertical ? Cfg.leftRightHeight.value : Cfg.thickness.value
+    reserve: true
+
+    // ---- Auto-hide (Cfg.autoHide; DIL's AppBarWindow does the hiding): out
+    // of sight until the pointer reaches its edge, and in sight while the
+    // pointer is on it or on a menu of its own, a drag is on it, and for what
+    // `autoHideHold` says: its apps menu open, the keyboard on it (Win+T on a
+    // button, Win+B in the tray), a window asking for attention -- as
+    // Windows' own taskbar comes for each of them.
+    autoHide: Cfg.autoHide && !bar.floating
+    autoHideDelay: Cfg.autoHideDelay.value
+    autoHideDuration: Cfg.autoHideSlideMs.value
+    // ...and a window's preview up for one of its buttons (src/thumbs.cpp: a
+    // window of Windows' own, not a popup the bar stays for by itself).
+    autoHideHold: (AppsMenu.open && AppsMenu.screen == bar.screenName) || bar.trayKeyed || bar.wantsEyes
+                  || bar.dragFrom >= 0 || bar.taskDragFrom >= 0 || bar.trayDragKey != ""
+                  || (Tasks.previewScreen != "" && Tasks.previewScreen == bar.screenName)
+    // A button the keyboard is on (Win+T) or one asking for attention, the
+    // ones behind "+N" too. Read again as either changes on any button
+    // (chosenTick, flashTick) or the buttons do.
+    readonly property bool wantsEyes: bar.autoHide && bar.eyesWanted(bar.tasks.count, bar.chosenTick, bar.flashTick)
+    function eyesWanted(count: int, tickA: int, tickB: int) -> bool {
+        let i = 0
+        while (i < count) {
+            if (bar.tasks.get(i).chosen || bar.tasks.get(i).flashing) { return true }
+            i = i + 1
+        }
+        return false
+    }
+    // How far its content is drawn off its edge while less than all of it is
+    // in sight (shownPart): what is in sight is the content's near end, so
+    // the bar slides in and out rather than being wiped.
+    readonly property real hideSlide: bar.autoHide
+        ? (1 - bar.shownPart) * Math.max(0, (bar.vertical ? bar.width : bar.height) - bar.autoHideStrip) : 0
+    // ...as the content's place in the window. The buttons, the tray's icons
+    // and its chevron take it off the places they tell (tellPlace): a place
+    // told while the bar was out of sight or sliding was that far off, and
+    // stayed so once the bar was back -- a preview drawn over the bar, a
+    // window minimizing off the screen.
+    readonly property real slideX: Cfg.position == BarPosition.Left ? -bar.hideSlide
+                                 : Cfg.position == BarPosition.Right ? bar.hideSlide : 0
+    readonly property real slideY: Cfg.position == BarPosition.Top ? -bar.hideSlide
+                                 : Cfg.position == BarPosition.Bottom ? bar.hideSlide : 0
+
+    // ---- Translucency (Cfg.barTranslucent; DIL's AppBarWindow seeThrough):
+    // the desktop through the bar, blurred or not, and the bar's own colour
+    // over it as solid as barOpacity says -- all of it while the apps menu is
+    // open on this monitor, with barSolidWithMenu.
+    seeThrough: Cfg.barTranslucent
+    backdrop: !Cfg.barTranslucent || Cfg.barBackdrop == BarBackdrop.Clear ? AppBarWindow.NoBackdrop
+            : Cfg.barBackdrop == BarBackdrop.Blur ? AppBarWindow.Blur : AppBarWindow.Acrylic
+    color: Cfg.barTranslucent ? "transparent" : Look.barBg
+    readonly property real barAlpha: !Cfg.barTranslucent ? 1.0
+        : Cfg.barSolidWithMenu && AppsMenu.open && AppsMenu.screen == bar.screenName ? 1.0
+        : Cfg.barOpacity.value / 100.0
+    // Out of the way of a full-screen app on its monitor -- except while the
+    // apps menu is open there (Win, Ctrl+Esc, the start button): the bar comes
+    // with it, as Windows' taskbar does with Start, and steps aside again as
+    // the menu closes (a click back on the app, Esc, a pick). An app started
+    // from the menu that is not full screen keeps the bar (the host's check).
+    hideForFullScreen: !(AppsMenu.open && AppsMenu.screen == bar.screenName)
+
+    // The buttons' and highlights' corner radius: the setting, or the theme's
+    // own for Default (-1).
+    property real cornerR: (Cfg.buttonOutlineRadius.value < 0 ? Theme.controlRadius : Cfg.buttonOutlineRadius.value)
+    // Winzoo's "Bars on": every monitor, or the primary's only. A bar not
+    // wanted is hidden (its strip given back), shown again when it is.
+    // A floating bar: the primary monitor's only (they would lie on top of
+    // each other).
+    property bool wanted: bar.there && ((Cfg.taskbarMonitorMode == MonitorMode.EveryMonitor && !bar.floating) || Tasks.isPrimaryScreen(bar.screenName))
+    // A Window's size and place bindings are read once (DIL): a bar
+    // turned floating later is given its place and size here.
+    // Floating: placed at floatX, floatY, floatWidth wide, by its window
+    // (src/app.cpp): an AppBarWindow's x, y and size written here did not
+    // reach its window.
+    function placeFloating() {
+        if (bar.floating) { Host.placeFloatingBar("", Screen.devicePixelRatio) }
+    }
+    // A bar floating from the start: its window is made a frame or more after
+    // show() -- placed once it is shown (src/app.cpp awaits it).
+    Component.onCompleted: {
+        bar.placeFloating()
+        bar.tellFits()
+    }
+    onFloatingChanged: { bar.placeFloating() }
+    // ...and its width or its thickness set while it floats: placed again, as
+    // its size bindings are read once (the width setting did nothing until
+    // the shell was restarted).
+    property int floatW: Cfg.floatWidth.value
+    onFloatWChanged: { bar.placeFloating() }
+    property int floatThick: Cfg.thickness.value
+    onFloatThickChanged: { bar.placeFloating() }
+
+    // Winzee's own calendar (useOwnCalendar), out from the clock: from a
+    // click on it, or Win+N (src/clock.cpp asks the bar of the monitor in front).
+    function openCalendar() {
+        if (bar.vertical) { calendarMenu.popup(0, 0) } else { calendarMenu.open() }
+    }
+    Connections {
+        target: Clock
+        onCalendarAsked: {
+            if (!bar.wanted || !Cfg.showClock || monitor != bar.screenName) { return }
+            // Win+N again closes it, as it does Windows' own.
+            if (calendarMenu.opened) { calendarMenu.close() } else { AppsMenu.close(); bar.openCalendar() }
+        }
+    }
+    onWantedChanged: {
+        if (bar.wanted) { bar.show() } else { bar.hide() }
+    }
+
+    // Updates of Windows waiting for a restart, as the main menu last
+    // opened read them: its Power menu then offers to install them.
+    property bool   updatesPending: false
+    // ...and whether this bar has the Recycle Bin pinned ("Pin the Recycle Bin").
+    property bool   binPinned: false
+    // The clock's tick (Clock.tick, one for every bar, src/clock.cpp): its
+    // tray icons tell their places again on it.
+    property int    tick: Clock.tick
+    // The language menu's rows, read as it opens.
+    property list<string> langList: []
+    property int          langNow: -1
+    property string language: Clock.language()
+
+    // Everything the bar shows: the bar's size, drawn `hideSlide` off its edge
+    // while an auto-hide bar is going or coming.
+    Rectangle {
+        x: bar.slideX
+        y: bar.slideY
+        width: bar.width
+        height: bar.height
+        color: Dil.alpha(Look.barBg, bar.barAlpha)
+
+        // The apps-menu button, at the left as in winzoo.
+        Rectangle {
+            id: start
+            x: 0
+            y: 0
+            // On every bar, or (showAppMenuOnAllMonitors off) on the primary
+            // monitor's only -- Winzoo's rule: a bar on the primary alone has it.
+            // Left out, it takes no room (the pins start at the bar's edge).
+            visible: Cfg.showAppMenuOnAllMonitors || Cfg.taskbarMonitorMode == MonitorMode.PrimaryOnly || Tasks.isPrimaryScreen(bar.screenName)
+            // Across a vertical bar, at the top; else at the left.
+            width: !start.visible ? 0 : bar.vertical ? parent.width : Cfg.thickness.value + 8
+            height: !start.visible ? 0 : bar.vertical ? Cfg.thickness.value : parent.height
+            color: startArea.containsMouse ? Look.buttonHover : "transparent"
+            radius: bar.cornerR
+
+            Text {
+                anchors.centerIn: parent
+                text: ""            // Segoe Fluent Icons: ViewAll (winzoo's 3x3 grid)
+                font.family: "SegoeIcons"
+                font.pixelSize: 18
+                color: Look.text
+            }
+
+            MouseArea {
+                id: startArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: { AppsMenu.toggle(bar.screenName) }
+            }
+        }
+
+        // The pinned apps, after the start button (winzoo's order).
+        // The bar's whole height, as the task buttons: a click out at the
+        // screen's edge lands on a pin (its highlight is drawn inset).
+        Grid {
+            id: pinRow
+            // One row across a horizontal bar, one column down a vertical one.
+            columns: bar.vertical ? 1 : Math.max(1, bar.pins.count)
+            x: bar.vertical ? 0 : start.width + 2
+            y: bar.vertical ? start.height + 2 : 0
+            spacing: Cfg.pinnedSpacing.value
+
+            Repeater {
+                model: bar.pins
+                delegate: Rectangle {
+                    id: pin
+                    visible: index < bar.pinShown   // the rest: in pinMore's menu
+                    width: bar.vertical ? bar.width : bar.pinSize
+                    height: bar.vertical ? bar.pinSize : bar.height
+                    color: "transparent"
+                    // The one dragged, over its neighbours.
+                    z: pin.moved ? 10 : 0
+
+                    property bool moved: false
+                    // How far its face is drawn from its place along the bar:
+                    // the pointer's way while dragged (kept within the row),
+                    // else how far it steps aside for the one dragged.
+                    property real dragDelta: 0
+                    readonly property real offset: pin.moved
+                        ? Math.max(-index * bar.pinStep, Math.min((bar.pinShown - 1 - index) * bar.pinStep, pin.dragDelta))
+                        : bar.pinShift(index, bar.dragFrom, bar.dragTo, bar.dragInto)
+
+                    // Its face: the highlight and the icon, drawn `offset` along.
+                    Item {
+                        id: pinFace
+                        x: bar.vertical ? 0 : pin.offset
+                        y: bar.vertical ? pin.offset : 0
+                        width: pin.width
+                        height: pin.height
+
+                        // The highlight, 2 px in from the bar's edges.
+                        Rectangle {
+                            x: bar.vertical ? 2 : 0
+                            y: bar.vertical ? 0 : 2
+                            width: bar.vertical ? pin.width - 4 : pin.width
+                            height: bar.vertical ? pin.height : pin.height - 4
+                            radius: bar.cornerR
+                            color: pinArea.containsMouse || pin.moved || bar.fileDropOn == index ? Look.buttonHover
+                                 : Cfg.showPinnedAppsAsButtons ? Dil.alpha(Look.buttonBg, Cfg.barButtonAlpha) : "transparent"
+                            // The group an app dragged over it will go into, or the pin
+                            // dropped files go to: outlined.
+                            border.width: bar.dragInto == index || bar.fileDropOn == index ? 2 : 0
+                            border.color: Look.accent
+                        }
+
+                        Image {
+                            visible: model.icon != ""
+                            anchors.centerIn: parent
+                            width: Math.max(16, Math.min(Cfg.pinnedIconSize.value, pin.width - 8))   // Pinned icon size, within the bar
+                            height: width
+                            source: model.icon
+                            sourceSize.width: Math.round(width * Screen.devicePixelRatio)
+                            sourceSize.height: Math.round(height * Screen.devicePixelRatio)
+                            asynchronous: true
+                        }
+                        // A group with no cover: Segoe Fluent Icons' GridView.
+                        Text {
+                            visible: model.icon == ""
+                            anchors.centerIn: parent
+                            text: ""
+                            font.family: "SegoeIcons"
+                            font.pixelSize: 16
+                            color: Look.text
+                        }
+                    }
+                    // Its place in the saved list (for the Wz calls; a running app's
+                    // pin may be left out of the row), readable in menu rows, whose
+                    // own `index` is theirs.
+                    property int  pinIndex: model.at
+                    // ...and what it is there now (its token), as the row has
+                    // it: a drag in a group's popup names the group by both
+                    // (the popup stays up over several drags, each changing it).
+                    property string pinToken: model.token
+                    // The pin as it is now (a drag in its group's popup)...
+                    function refNow() -> PinRef {
+                        return PinRef { screen: bar.screenName, at: pin.pinIndex, token: pin.pinToken }
+                    }
+                    // ...and as its menus opened: their picks name it so, and
+                    // src/pins.cpp finds it again if the list changed while a
+                    // menu was up (another bar's edit) -- the place alone hit
+                    // whatever had come there.
+                    property PinRef menuRef: PinRef { at: -1 }
+                    // ...and the app's path then: Open and Options read
+                    // model.path as they were picked, which was whatever pin
+                    // had come to this row meanwhile.
+                    property string menuPath: ""
+                    function noteMenu() {
+                        pin.menuRef = PinRef { screen: bar.screenName, at: model.at, token: model.token }
+                        pin.menuPath = model.group ? "" : model.path
+                    }
+                    property real pressX: 0
+                    property bool leftPress: false   // only the left button drags
+                    // The app's jump list, as the menu last opened read it.
+                    property JumpList jumps: JumpList {}
+                    // The bar's groups, as the menu last opened read them (Move to group).
+                    property list<string> groups: []
+                    // The Recycle Bin's pin: whether the bin held anything as its
+                    // menu last opened (its "Empty Recycle Bin").
+                    property bool binFull: false
+                    // Its menu (a right click, Win+Alt+digit), with the jump list read now.
+                    function openPinMenu() {
+                        pin.noteMenu()
+                        pin.binFull = Pins.recycleBinFull()
+                        // A pinned app's jump list, read now (Winzoo's: from its
+                        // destination files, running or not).
+                        pin.jumps = model.group ? JumpList {} : Jumps.forPath(model.path)
+                        pin.groups = model.group ? [] : Pins.groupNames(bar.screenName)
+                        // Beside a vertical bar, out from a horizontal one.
+                        if (bar.vertical) { pinMenu.popup(0, 0) } else { pinMenu.open() }
+                    }
+                    function openGroupMenu() {
+                        pin.noteMenu()
+                        // The group's apps take the apps menu's place (a no-op when shut).
+                        AppsMenu.close()
+                        if (bar.vertical) { groupMenu.popup(0, 0) } else { groupMenu.open() }
+                    }
+                    // Asked from the keyboard (src/tasks.cpp win_key).
+                    Connections {
+                        target: Tasks
+                        onMenuAsked: {
+                            if (monitor != bar.screenName || pinAt != pin.pinIndex) { return }
+                            if (index >= bar.pinShown) { return }   // behind "more": pinMore opens it
+                            AppsMenu.close()   // the key's menu takes its place
+                            if (kind == MenuKind.PinMenu) { pin.openPinMenu() }
+                            else if (kind == MenuKind.GroupApps) { pin.openGroupMenu() }
+                        }
+                    }
+
+                    MouseArea {
+                        id: pinArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Dil.LeftButton | Dil.MiddleButton | Dil.RightButton
+                        // Its name while the mouse rests on it (an app's as the apps
+                        // menu lists it, a group's own): a pin showed only its icon.
+                        ToolTip.text: model.name
+                        ToolTip.visible: !Cfg.pinTooltipsOff && containsMouse && model.name != "" && !pin.moved
+                        ToolTip.delay: Cfg.tooltipDelay.value
+                        // Its jump list read ahead, for the menu a right click opens.
+                        onContainsMouseChanged: {
+                            if (pinArea.containsMouse && !model.group) { Jumps.prefetchPath(model.path) }
+                        }
+                        onPressed: (mouse) => {
+                            pin.moved = false
+                            pin.pressX = bar.vertical ? mouse.y : mouse.x   // along the bar
+                            pin.leftPress = mouse.button == Dil.LeftButton
+                        }
+                        // Cancelled mid-drag (the bar's window lost the focus):
+                        // nothing moved, and the pins it passed step back.
+                        onCanceled: {
+                            pin.dragDelta = 0
+                            if (pin.moved) {
+                                pin.moved = false
+                                bar.endPinDrag()
+                            }
+                        }
+                        onPositionChanged: (mouse) => {
+                            if (!pressed || !pin.leftPress) { return }
+                            let p = bar.vertical ? mouse.y : mouse.x
+                            pin.dragDelta = p - pin.pressX
+                            if (!pin.moved && Math.abs(pin.dragDelta) > 6) {
+                                pin.moved = true
+                            }
+                            if (pin.moved) {
+                                // Each time: its place in the row moves as a pin
+                                // before it comes or goes mid-drag.
+                                bar.dragFrom = index
+                                bar.dragToken = model.token
+                                // The pointer along the row (the area does not move with the face).
+                                bar.dragInto = bar.pinInto(index * bar.pinStep + p)
+                                bar.dragTo = bar.pinSlot(index * bar.pinStep + p, index)
+                            }
+                        }
+                        onReleased: (mouse) => {
+                            pin.dragDelta = 0
+                            if (pin.moved) {
+                                // Row places to saved-list places (pins left out shift them).
+                                // (The drag's own pin by `index`; a place past the row's
+                                // end -- a pin gone since the last move -- drops nothing.)
+                                let n = bar.pins.count
+                                if (bar.dragInto >= 0 && bar.dragInto < n && bar.dragInto != index) {
+                                    Pins.dropIntoGroup(bar.pinRef(index), bar.pinRef(bar.dragInto))
+                                } else if (bar.dragInto < 0 && bar.dragTo >= 0 && bar.dragTo < n && bar.dragTo != index) {
+                                    Pins.move(bar.pinRef(index), bar.pinRef(bar.dragTo))
+                                }
+                                bar.endPinDrag()
+                                pin.moved = false
+                                return
+                            }
+                            // Let go off the pin (pressed, then the pointer
+                            // taken away across the bar): no click, as on any
+                            // button -- it still started the app.
+                            if (!pinArea.containsMouse) { return }
+                            if (mouse.button == Dil.RightButton) {
+                                pin.openPinMenu()
+                            } else if (mouse.button == Dil.MiddleButton) {
+                                // A new instance, as Windows' middle click
+                                // (middleClickClose: NewInstance); a group, or
+                                // any other choice: nothing.
+                                if (!model.group && Cfg.middleClickClose == MiddleClick.NewInstance) {
+                                    Pins.launchPin(model.path, bar.screenName)
+                                }
+                            } else if (model.group) {
+                                pin.openGroupMenu()
+                            } else {
+                                Pins.launchPin(model.path, bar.screenName)
+                            }
+                        }
+                    }
+
+                    Menu {
+                        id: pinMenu
+                        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
+                        anchorGap: Cfg.menuGap.value
+                        // Beside a vertical bar: kept this far from it (it opens at the bar and the
+                        // work area, which ends at the bar, pushes it clear).
+                        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                        // The room a menu has is the work area, which ends at the bar: no
+                        // margin from that edge, only the gap.
+                        topMargin: 0
+                        bottomMargin: 0
+                        MenuItem {
+                            visible: pin.jumps.rows.length > 0
+                            enabled: false
+                            text: pin.jumps.heading
+                            font.weight: Font.DemiBold
+                        }
+                        Instantiator {
+                            model: pin.jumps.rows.length
+                            delegate: MenuItem {
+                                id: pinJump
+                                // A later section's heading: bold, a line above it
+                                // (it read as one more greyed-out entry).
+                                readonly property bool head: pin.jumps.rows[index].isHeading
+                                text: pin.jumps.rows[index].name
+                                enabled: !pinJump.head
+                                font.weight: pinJump.head ? Font.DemiBold : 0
+                                onTriggered: { Jumps.open(pin.jumps.rows[index], bar.screenName) }
+                                Rectangle {
+                                    visible: pinJump.head
+                                    x: 8
+                                    y: 0
+                                    width: parent.width - 16
+                                    height: 1
+                                    color: Theme.outlineVariant
+                                }
+                            }
+                        }
+                        MenuSeparator { visible: pin.jumps.rows.length > 0 }
+                        MenuItem {
+                            visible: !model.group
+                            text: dTr("Open")
+                            onTriggered: { if (pin.menuPath != "") { Pins.launchPin(pin.menuPath, bar.screenName) } }
+                        }
+                        // The Recycle Bin's pin: emptied, with Windows' own question.
+                        MenuItem {
+                            visible: !model.group && Pins.isRecycleBin(model.path)
+                            enabled: pin.binFull
+                            text: dTr("Empty Recycle Bin")
+                            onTriggered: { Pins.emptyRecycleBin() }
+                        }
+                        // Its Options window (src/pins.cpp ask_options): for now, "Open in".
+                        MenuItem {
+                            visible: !model.group && !Pins.isRecycleBin(model.path)
+                            text: dTr("Options...")
+                            onTriggered: { if (pin.menuPath != "") { Pins.askOptions(pin.menuPath) } }
+                        }
+                        // An app into one of the bar's groups (winzoo's drag onto a folder).
+                        MenuSeparator { visible: pin.groups.length > 0 }
+                        Instantiator {
+                            model: pin.groups.length
+                            delegate: MenuItem {
+                                text: dTr("Move to group: ") + (index < pin.groups.length ? pin.groups[index] : "")
+                                onTriggered: {
+                                    Pins.moveIntoGroup(pin.menuRef, index, index < pin.groups.length ? pin.groups[index] : "")
+                                }
+                            }
+                        }
+                        // A group's apps are taken out or made its cover from each app's own
+                        // menu in the group's popup (ui/groupapp.dil).
+                        MenuItem {
+                            visible: model.group
+                            text: dTr("Rename group...")
+                            onTriggered: { Pins.renameGroup(pin.menuRef) }
+                        }
+                        // Its Options window (src/pins.cpp ask_group_options): icons only, columns.
+                        MenuItem {
+                            visible: model.group
+                            text: dTr("Options...")
+                            onTriggered: { Pins.groupOptions(pin.menuRef) }
+                        }
+                        // An icon of its own (Windows' Change Icon dialog), or back to none.
+                        MenuItem {
+                            visible: model.group
+                            text: dTr("Change icon...")
+                            onTriggered: { Pins.askGroupIcon(pin.menuRef) }
+                        }
+                        MenuItem {
+                            visible: model.group && model.icon != ""
+                            text: dTr("Default icon")
+                            onTriggered: { Pins.resetGroupIcon(pin.menuRef) }
+                        }
+                        MenuItem {
+                            visible: model.group
+                            text: dTr("Ungroup")
+                            onTriggered: { Pins.ungroup(pin.menuRef) }
+                        }
+                        MenuSeparator {}
+                        MenuItem {
+                            text: model.group ? dTr("Unpin group") : dTr("Unpin from taskbar")
+                            onTriggered: { Pins.unpin(pin.menuRef) }
+                        }
+                    }
+
+                    // A pinned group: its apps (winzoo's folder popup).
+                    Menu {
+                        id: groupMenu
+                        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
+                        anchorGap: Cfg.menuGap.value
+                        // Beside a vertical bar: kept this far from it (it opens at the bar and the
+                        // work area, which ends at the bar, pushes it clear).
+                        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                        // The room a menu has is the work area, which ends at the bar: no
+                        // margin from that edge, only the gap.
+                        topMargin: 0
+                        bottomMargin: 0
+                        // Icons only: as wide as its grid (a Menu is at least menuWidth,
+                        // the theme's, which left a 4-column grid in a far wider card).
+                        menuWidth: pin.iconsOnly
+                            ? pin.gridCols * bar.pinSize + (pin.gridCols - 1) * Cfg.pinnedSpacing.value
+                              + groupMenu.leftPadding + groupMenu.rightPadding
+                            : Theme.menuWidth
+                        onClosed: {
+                            pin.groupDragFrom = -1
+                            pin.groupDragTo = -1
+                        }
+                        Instantiator {
+                            // Its names shown (the group's Options): a row each.
+                            model: pin.iconsOnly ? 0 : pin.childPaths.length
+                            // Each app a row of its own, with its own menu on a right click
+                            // (ui/groupapp.dil: beside the row, this popup staying up).
+                            delegate: GroupAppRow {
+                                text: index < pin.childNames.length ? pin.childNames[index] : ""
+                                icon.source: index < pin.childIcons.length ? pin.childIcons[index] : ""
+                                path: index < pin.childPaths.length ? pin.childPaths[index] : ""
+                                screenName: bar.screenName
+                                groupRef: pin.menuRef
+                                childAt: index
+                                // Dragged to reorder the group (groupapp.dil): the
+                                // rows between step aside a row's height.
+                                count: pin.childPaths.length
+                                shift: pin.groupShift(index, height)
+                                onDragMoved: (to) => {
+                                    pin.groupDragFrom = index
+                                    pin.groupDragTo = to
+                                }
+                                onDragCanceled: {
+                                    pin.groupDragFrom = -1
+                                    pin.groupDragTo = -1
+                                }
+                                onDropped: (to) => {
+                                    pin.groupDragFrom = -1
+                                    pin.groupDragTo = -1
+                                    if (to != index) { Pins.moveInGroup(pin.refNow(), ChildRef { at: index, path: pin.childPaths[index] }, to) }
+                                }
+                                onUsed: { groupMenu.close() }
+                            }
+                        }
+                        // Icons only (the group's Options): a grid of tiles the bar's
+                        // pin size, `columns` across, spaced as the bar's pins
+                        // (ui/groupapp.dil GroupAppTile).
+                        Grid {
+                            id: groupGrid
+                            visible: pin.iconsOnly
+                            columns: pin.gridCols
+                            spacing: Cfg.pinnedSpacing.value
+                            Repeater {
+                                model: pin.iconsOnly ? pin.childPaths.length : 0
+                                delegate: GroupAppTile {
+                                    name: index < pin.childNames.length ? pin.childNames[index] : ""
+                                    icon: index < pin.childIcons.length ? pin.childIcons[index] : ""
+                                    path: index < pin.childPaths.length ? pin.childPaths[index] : ""
+                                    screenName: bar.screenName
+                                    groupRef: pin.menuRef
+                                    childAt: index
+                                    count: pin.childPaths.length
+                                    cols: pin.gridCols
+                                    size: bar.pinSize
+                                    place: pin.groupPlace(index)
+                                    onDragMoved: (to) => {
+                                        pin.groupDragFrom = index
+                                        pin.groupDragTo = to
+                                    }
+                                    onDragCanceled: {
+                                        pin.groupDragFrom = -1
+                                        pin.groupDragTo = -1
+                                    }
+                                    onDropped: (to) => {
+                                        pin.groupDragFrom = -1
+                                        pin.groupDragTo = -1
+                                        if (to != index) { Pins.moveInGroup(pin.refNow(), ChildRef { at: index, path: pin.childPaths[index] }, to) }
+                                    }
+                                    onUsed: { groupMenu.close() }
+                                }
+                            }
+                        }
+                    }
+                    // An app of the group being dragged in its popup, and the
+                    // place it would take; how far the row at `i` steps aside.
+                    property int groupDragFrom: -1
+                    property int groupDragTo: -1
+                    // How far the row at `i` (`rowH` high) steps aside for the
+                    // one dragged. Called from a row of the popup with the row's
+                    // own index and height -- which dilc read as the pin's
+                    // before a fix of its own (arguments checked where the
+                    // call is, the body here).
+                    function groupShift(i: int, rowH: real) -> real {
+                        let from = pin.groupDragFrom, to = pin.groupDragTo
+                        if (from < 0 || to < 0 || i == from) { return 0 }
+                        if (to > from && i > from && i <= to) { return -rowH }
+                        if (to < from && i >= to && i < from) { return rowH }
+                        return 0
+                    }
+                    // Where the tile at `i` is drawn while another is dragged in the
+                    // grid: its own place, or one along for the one dragged.
+                    function groupPlace(i: int) -> int {
+                        let from = pin.groupDragFrom, to = pin.groupDragTo
+                        if (from < 0 || to < 0 || i == from) { return i }
+                        if (to > from && i > from && i <= to) { return i - 1 }
+                        if (to < from && i >= to && i < from) { return i + 1 }
+                        return i
+                    }
+                    // The row's lists, for the Instantiator above (whose `model` is its own).
+                    property list<string> childPaths: model.childPaths
+                    // The group's apps changed while one is dragged in its
+                    // popup: the places told are another list's.
+                    property int childCount: model.childPaths.length
+                    onChildCountChanged: {
+                        pin.groupDragFrom = -1
+                        pin.groupDragTo = -1
+                    }
+                    property list<string> childNames: model.childNames
+                    property list<string> childIcons: model.childIcons
+                    // The group's own options: icons only, in a grid this many across
+                    // (no more than it has apps).
+                    property bool iconsOnly: model.iconsOnly
+                    property int  gridCols: Math.max(1, Math.min(model.columns, model.childPaths.length))
+                }
+            }
+        }
+
+        // The pins that do not fit (bar.pinOverflow): "more" after the last
+        // one shown, a menu of them by icon and name. A pick starts the app
+        // (a group: its apps, in a menu of their own); a right click, the
+        // pin's menu -- "Move to the front" in it brings it back onto the bar.
+        Rectangle {
+            id: pinMore
+            visible: bar.pinOverflow > 0
+            x: bar.vertical ? 0 : pinRow.x + bar.pinShown * bar.pinStep
+            y: bar.vertical ? pinRow.y + bar.pinShown * bar.pinStep : 0
+            width: bar.vertical ? parent.width : bar.pinSize
+            height: bar.vertical ? bar.pinSize : parent.height
+            color: "transparent"
+
+            // The highlight, 2 px in from the bar's edges, as a pin's.
+            Rectangle {
+                x: bar.vertical ? 2 : 0
+                y: bar.vertical ? 0 : 2
+                width: bar.vertical ? parent.width - 4 : parent.width
+                height: bar.vertical ? parent.height : parent.height - 4
+                radius: bar.cornerR
+                color: pinMoreArea.containsMouse ? Look.buttonHover : "transparent"
+            }
+            Text {
+                anchors.centerIn: parent
+                text: ""   // Segoe Fluent Icons: More
+                font.family: "SegoeIcons"
+                font.pixelSize: 16
+                color: Look.text
+            }
+            MouseArea {
+                id: pinMoreArea
+                anchors.fill: parent
+                hoverEnabled: true
+                ToolTip.text: dTr("More pinned apps")
+                ToolTip.visible: !Cfg.pinTooltipsOff && containsMouse
+                ToolTip.delay: Cfg.tooltipDelay.value
+                onClicked: {
+                    AppsMenu.close()
+                    if (bar.vertical) { pinMoreMenu.popup(0, 0) } else { pinMoreMenu.open() }
+                }
+            }
+
+            // A hidden pin's menu asked from the keyboard (Win+Alt+digit; a
+            // group's apps by Win+digit: src/tasks.cpp win_key): opened here,
+            // its own button not being on the bar.
+            Connections {
+                target: Tasks
+                onMenuAsked: {
+                    if (monitor != bar.screenName || pinAt < 0) { return }
+                    let i = bar.pinShown
+                    while (i < bar.pins.count) {
+                        if (bar.pins.get(i).at == pinAt) {
+                            AppsMenu.close()   // the key's menu takes its place
+                            if (kind == MenuKind.PinMenu) { pinMore.showItemMenu(i) }
+                            else if (kind == MenuKind.GroupApps) { pinMore.showGroup(i) }
+                            return
+                        }
+                        i = i + 1
+                    }
+                }
+            }
+
+            Menu {
+                id: pinMoreMenu
+                anchorGap: Cfg.menuGap.value
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                Instantiator {
+                    model: bar.pinOverflow
+                    delegate: MenuItem {
+                        id: morePin
+                        // Its row among the bar's pins (the ones shown come first).
+                        readonly property int  row: bar.pinShown + index
+                        readonly property bool here: morePin.row < bar.pins.count
+                        text: morePin.here ? bar.pins.get(morePin.row).name : ""
+                        icon.source: morePin.here ? bar.pins.get(morePin.row).icon : ""
+                        onTriggered: {
+                            if (!morePin.here) { return }
+                            let p = bar.pins.get(morePin.row)
+                            if (p.group) { pinMore.showGroup(morePin.row) }
+                            else { Pins.launchPin(p.path, bar.screenName) }
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Dil.RightButton
+                            onClicked: {
+                                if (!morePin.here) { return }
+                                let r = morePin.row
+                                pinMoreMenu.close()
+                                pinMore.showItemMenu(r)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // A hidden group's apps: as read when it was picked.
+            property list<string> groupPaths: []
+            property list<string> groupNames: []
+            property list<string> groupIcons: []
+            function showGroup(row: int) {
+                if (row < 0 || row >= bar.pins.count) { return }
+                let p = bar.pins.get(row)
+                pinMore.groupPaths = p.childPaths
+                pinMore.groupNames = p.childNames
+                pinMore.groupIcons = p.childIcons
+                if (bar.vertical) { pinMoreGroup.popup(0, 0) } else { pinMoreGroup.open() }
+            }
+            Menu {
+                id: pinMoreGroup
+                anchorGap: Cfg.menuGap.value
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                Instantiator {
+                    model: pinMore.groupPaths.length
+                    delegate: MenuItem {
+                        text: index < pinMore.groupNames.length ? pinMore.groupNames[index] : ""
+                        icon.source: index < pinMore.groupIcons.length ? pinMore.groupIcons[index] : ""
+                        onTriggered: {
+                            if (index < pinMore.groupPaths.length) { Pins.launchPin(pinMore.groupPaths[index], bar.screenName) }
+                        }
+                    }
+                }
+            }
+
+            // A hidden pin's own menu: the pin as it was when the menu opened
+            // (found again by its token if the list changed meanwhile,
+            // src/pins.cpp locate).
+            property PinRef itemRef: PinRef { at: -1 }
+            property bool   itemGroup: false
+            property string itemPath: ""
+            property string itemIcon: ""
+            // As a pin's own menu reads them as it opens (openPinMenu): an
+            // app's jump list and the bar's groups (Move to group). The menu
+            // had neither, nor a group's icon entries.
+            property JumpList     itemJumps: JumpList {}
+            property list<string> itemGroups: []
+            // The Recycle Bin's pin: whether it is that, and held anything then.
+            property bool         itemBin: false
+            property bool         itemBinFull: false
+            function showItemMenu(row: int) {
+                if (row < 0 || row >= bar.pins.count) { return }
+                let p = bar.pins.get(row)
+                pinMore.itemBin = !p.group && Pins.isRecycleBin(p.path)
+                pinMore.itemBinFull = Pins.recycleBinFull()
+                pinMore.itemRef = PinRef { screen: bar.screenName, at: p.at, token: p.token }
+                pinMore.itemGroup = p.group
+                pinMore.itemPath = p.path
+                pinMore.itemIcon = p.icon
+                pinMore.itemJumps = p.group ? JumpList {} : Jumps.forPath(p.path)
+                pinMore.itemGroups = p.group ? [] : Pins.groupNames(bar.screenName)
+                if (bar.vertical) { pinMoreItem.popup(0, 0) } else { pinMoreItem.open() }
+            }
+            Menu {
+                id: pinMoreItem
+                anchorGap: Cfg.menuGap.value
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                // The app's jump list, as on its pin's own menu.
+                MenuItem {
+                    visible: pinMore.itemJumps.rows.length > 0
+                    enabled: false
+                    text: pinMore.itemJumps.heading
+                    font.weight: Font.DemiBold
+                }
+                Instantiator {
+                    model: pinMore.itemJumps.rows.length
+                    delegate: MenuItem {
+                        id: moreJump
+                        readonly property bool head: pinMore.itemJumps.rows[index].isHeading
+                        text: pinMore.itemJumps.rows[index].name
+                        enabled: !moreJump.head
+                        font.weight: moreJump.head ? Font.DemiBold : 0
+                        onTriggered: { Jumps.open(pinMore.itemJumps.rows[index], bar.screenName) }
+                        Rectangle {
+                            visible: moreJump.head
+                            x: 8
+                            y: 0
+                            width: parent.width - 16
+                            height: 1
+                            color: Theme.outlineVariant
+                        }
+                    }
+                }
+                MenuSeparator { visible: pinMore.itemJumps.rows.length > 0 }
+                MenuItem {
+                    visible: !pinMore.itemGroup
+                    text: dTr("Open")
+                    onTriggered: { Pins.launchPin(pinMore.itemPath, bar.screenName) }
+                }
+                MenuItem {
+                    visible: pinMore.itemBin
+                    enabled: pinMore.itemBinFull
+                    text: dTr("Empty Recycle Bin")
+                    onTriggered: { Pins.emptyRecycleBin() }
+                }
+                MenuItem {
+                    visible: !pinMore.itemGroup && !pinMore.itemBin
+                    text: dTr("Options...")
+                    onTriggered: { Pins.askOptions(pinMore.itemPath) }
+                }
+                // An app into one of the bar's groups.
+                MenuSeparator { visible: pinMore.itemGroups.length > 0 }
+                Instantiator {
+                    model: pinMore.itemGroups.length
+                    delegate: MenuItem {
+                        text: dTr("Move to group: ") + (index < pinMore.itemGroups.length ? pinMore.itemGroups[index] : "")
+                        onTriggered: {
+                            Pins.moveIntoGroup(pinMore.itemRef, index, index < pinMore.itemGroups.length ? pinMore.itemGroups[index] : "")
+                        }
+                    }
+                }
+                MenuItem {
+                    visible: pinMore.itemGroup
+                    text: dTr("Rename group...")
+                    onTriggered: { Pins.renameGroup(pinMore.itemRef) }
+                }
+                MenuItem {
+                    visible: pinMore.itemGroup
+                    text: dTr("Options...")
+                    onTriggered: { Pins.groupOptions(pinMore.itemRef) }
+                }
+                MenuItem {
+                    visible: pinMore.itemGroup
+                    text: dTr("Change icon...")
+                    onTriggered: { Pins.askGroupIcon(pinMore.itemRef) }
+                }
+                MenuItem {
+                    visible: pinMore.itemGroup && pinMore.itemIcon != ""
+                    text: dTr("Default icon")
+                    onTriggered: { Pins.resetGroupIcon(pinMore.itemRef) }
+                }
+                MenuItem {
+                    visible: pinMore.itemGroup
+                    text: dTr("Ungroup")
+                    onTriggered: { Pins.ungroup(pinMore.itemRef) }
+                }
+                MenuSeparator {}
+                // Before the bar's first pin: on the bar again, where it can
+                // be dragged to its place.
+                MenuItem {
+                    text: dTr("Move to the front")
+                    onTriggered: { if (bar.pins.count > 0) { Pins.move(pinMore.itemRef, bar.pinRef(0)) } }
+                }
+                MenuItem {
+                    text: pinMore.itemGroup ? dTr("Unpin group") : dTr("Unpin from taskbar")
+                    onTriggered: { Pins.unpin(pinMore.itemRef) }
+                }
+            }
+        }
+
+        // ---- Files dragged in from Explorer: pinned where they are let go.
+        // Only the pins' own room takes them (not the task buttons); with no
+        // pins it reaches one pin's room past the start button, invisible,
+        // and opens that room (bar.pinsWidth) with a placeholder while a
+        // drag is over it.
+        DropArea {
+            id: pinDrop
+            x: bar.vertical ? 0 : pinRow.x
+            y: bar.vertical ? pinRow.y : 0
+            readonly property real reach: Math.max(bar.pinsWidth, bar.pinStep + 6)
+            width: bar.vertical ? parent.width : (bar.pins.count > 0 ? bar.pinsWidth : pinDrop.reach)
+            height: bar.vertical ? (bar.pins.count > 0 ? bar.pinsWidth : pinDrop.reach) : parent.height
+            // Between pins (or a pin's outer quarters), the files are pinned
+            // there; over an app pin's middle half they are opened with that
+            // app, and over a group's they go into it as its apps -- as
+            // Windows' taskbar opens files dropped on a pinned app.
+            // A shortcut to the file is what a pin is: Link where the source
+            // allows it, else Copy (never Move: nothing is taken).
+            onEntered: (drag) => {
+                bar.fileDragOver = true
+                bar.fileFollow(bar.vertical ? drag.y : drag.x)
+                if ((drag.supportedActions & Dil.LinkAction) != 0) { drag.accept(Dil.LinkAction) }
+                else { drag.accept(Dil.CopyAction) }
+            }
+            onPositionChanged: (drag) => {
+                bar.fileFollow(bar.vertical ? drag.y : drag.x)
+            }
+            onExited: {
+                bar.fileDragOver = false
+                bar.fileDropTo = -1
+                bar.fileDropOn = -1
+            }
+            // Where it landed, kept apart from fileDropTo and fileDropOn (the
+            // marks), which the drag's end clears.
+            property int dropGap: -1
+            property int dropOn: -1
+            onDropped: (drop) => {
+                let along = bar.vertical ? drop.y : drop.x
+                pinDrop.dropOn = bar.pinUnder(along)
+                pinDrop.dropGap = bar.pinGap(along)
+            }
+            onDroppedFiles: {
+                // The files, one a line, to the app (or group) let go on; a
+                // pin that takes no files (a folder) has them pinned by it.
+                let taken = false
+                if (pinDrop.dropOn >= 0 && pinDrop.dropOn < bar.pins.count) {
+                    let row = bar.pins.get(pinDrop.dropOn)
+                    let all = ""
+                    let k = 0
+                    while (k < paths.length) {
+                        all = all + paths[k] + "\n"
+                        k = k + 1
+                    }
+                    if (row.group) {
+                        Pins.dropIntoGroupFiles(PinRef { screen: bar.screenName, at: row.at, token: row.token }, all)
+                        taken = true
+                    } else {
+                        taken = Pins.openWith(row.path, all, bar.screenName)
+                    }
+                }
+                if (!taken) {
+                    // Row places to saved-list places (a pin stepped aside for its
+                    // running app is not in the row): before the pin now at the
+                    // gap, or at the list's end.
+                    let at = pinDrop.dropGap >= 0 && pinDrop.dropGap < bar.pins.count ? bar.pins.get(pinDrop.dropGap).at : -1
+                    let i = 0
+                    while (i < paths.length) {
+                        if (Pins.pinPathAt(bar.screenName, paths[i], at) && at >= 0) { at = at + 1 }
+                        i = i + 1
+                    }
+                }
+                pinDrop.dropGap = -1
+                pinDrop.dropOn = -1
+                bar.fileDragOver = false
+                bar.fileDropTo = -1
+                bar.fileDropOn = -1
+            }
+        }
+        // Where dropped files will go, between pins.
+        Rectangle {
+            visible: bar.fileDragOver && bar.fileDropTo >= 0 && bar.pins.count > 0
+            readonly property real at: bar.fileDropTo * bar.pinStep - 2
+            x: bar.vertical ? 4 : pinRow.x + at
+            y: bar.vertical ? pinRow.y + at : 4
+            width: bar.vertical ? parent.width - 8 : 2
+            height: bar.vertical ? 2 : parent.height - 8
+            color: Look.accent
+        }
+        // No pins yet: the room opened for the drop, outlined, with a pin.
+        Rectangle {
+            visible: bar.fileDragOver && bar.pins.count == 0
+            x: bar.vertical ? 2 : pinRow.x
+            y: bar.vertical ? pinRow.y : 2
+            width: bar.vertical ? parent.width - 4 : bar.pinSize
+            height: bar.vertical ? bar.pinSize : parent.height - 4
+            radius: bar.cornerR
+            color: Look.buttonHover
+            border.width: 1
+            border.color: Look.accent
+            Text {
+                anchors.centerIn: parent
+                text: ""            // Segoe Fluent Icons: Pin
+                font.family: "SegoeIcons"
+                font.pixelSize: 16
+                color: Look.text
+            }
+        }
+
+        // Separators (showSeparators), 1 px each: after the pins (none after
+        // the start button: it and the pins or buttons beside it are one
+        // group), before the tray, between the tray and the language, and
+        // before the clock. Across a vertical bar, between the same items
+        // (its far end is stacked at the bottom: tray, language, clock).
+        Rectangle {
+            visible: Cfg.showSeparators && bar.pins.count > 0
+            x: bar.vertical ? 6 : start.width + bar.pinsWidth
+            y: bar.vertical ? start.height + bar.pinsWidth : 6
+            width: bar.vertical ? parent.width - 12 : 1
+            height: bar.vertical ? 1 : parent.height - 12
+            color: Look.separatorColor
+        }
+        // Before the overflow's chevron when it shows (it is left of, or
+        // above, the tray's row): at the row it was drawn across the chevron.
+        Rectangle {
+            visible: Cfg.showSeparators && trayRow.visible
+            x: bar.vertical ? 6 : (trayChevron.visible ? trayChevron.x : trayRow.x) - 4
+            y: bar.vertical ? (trayChevron.visible ? trayChevron.y : trayRow.y) - 4 : 6
+            width: bar.vertical ? parent.width - 12 : 1
+            height: bar.vertical ? 1 : parent.height - 12
+            color: Look.separatorColor
+        }
+        Rectangle {
+            visible: Cfg.showSeparators && trayRow.visible && langBox.visible
+            x: bar.vertical ? 6 : langBox.x - 2
+            y: bar.vertical ? langBox.y - 2 : 6
+            width: bar.vertical ? parent.width - 12 : 1
+            height: bar.vertical ? 1 : parent.height - 12
+            color: Look.separatorColor
+        }
+        Rectangle {
+            visible: Cfg.showSeparators && Cfg.showClock
+            x: bar.vertical ? 6 : clockBox.x - 3
+            y: bar.vertical ? clockBox.y - 3 : 6
+            width: bar.vertical ? parent.width - 12 : 1
+            height: bar.vertical ? 1 : parent.height - 12
+            color: Look.separatorColor
+        }
+
+        // The task buttons, after the pins: one row across a horizontal bar,
+        // one column down a vertical one. Each button placed by its own
+        // (eased) place and the bar's step, not by a Grid: a button that
+        // went, or came, lets the others slide to their places.
+        Item {
+            id: taskRow
+            x: bar.vertical ? 0 : start.width + 4 + bar.pinsWidth
+            // The whole height: a button's face is drawn inset (taskbutton.dil),
+            // but a click at the screen's edge lands on it.
+            y: bar.vertical ? start.height + 4 + bar.pinsWidth : 0
+            clip: true
+            width: bar.vertical ? parent.width : bar.taskRoom
+            height: bar.vertical ? bar.taskRoom : parent.height
+
+            // The pointer on the row (its buttons included): the buttons'
+            // step held meanwhile (taskHolding). Passive: the buttons still
+            // take their clicks and hovers.
+            HoverHandler { id: taskHover }
+
+            // Buttons that left (animateButtonOpenClose): each drawn in its
+            // place, shrinking away from its end (ghostShare) while the
+            // buttons after it close up by as much. A batch's ghosts side by
+            // side: each after the ones before it (`rank`). Back, as the
+            // buttons are, by what new ones before it have still to grow
+            // (`at` is a place in the new row: one that came in the same
+            // refresh may be before it). Not one that was behind "+N" (it
+            // had no place of its own on the row).
+            Repeater {
+                model: bar.ghosts
+                delegate: TaskGhostButton {
+                    id: ghostBtn
+                    readonly property real place: model.at + bar.ghostShare * model.rank
+                        - (bar.arriveShare < 1 ? (1 - bar.arriveShare) * bar.arrivalsBefore(model.at, bar.arriveTick, bar.arrivals.count) : 0)
+                    vertical: bar.vertical
+                    visible: bar.ghostShare > 0 && (model.at < bar.taskShown || bar.taskOverflow == 0)
+                    share: bar.ghostShare
+                    fullLen: bar.vertical ? bar.taskLen : Math.max(0, bar.taskShownStep - Cfg.taskButtonSpacing.value)
+                    across: bar.vertical ? bar.width : bar.height
+                    x: bar.vertical ? 0 : bar.taskEdge(ghostBtn.place, bar.taskShownStep)
+                    y: bar.vertical ? bar.taskEdge(ghostBtn.place, bar.taskShownStep) : 0
+                }
+            }
+
+            Repeater {
+                model: bar.tasks
+                delegate: TaskButton {
+                    id: taskBtn
+                    // Its place on the row: its index, but for the window in
+                    // front kept on the row (swapIn), in the last place.
+                    readonly property int place: index == bar.swapIn ? bar.taskShown - 1 : index
+                    // On the row: the first taskShown but swapOut, and swapIn.
+                    readonly property bool onRow: index == bar.swapIn || (index < bar.taskShown && index != bar.swapOut)
+                    visible: taskBtn.onRow   // the rest: in taskMore's menu
+                    screen: bar.screenName
+                    slideX: bar.slideX
+                    slideY: bar.slideY
+                    // Where the row starts along the bar: a pin added or
+                    // removed moves every button without moving it within
+                    // the row -- told then (it was asked every second).
+                    rowAt: bar.vertical ? taskRow.y : taskRow.x
+                    // Not shown (taskMore's menu holds it): its window
+                    // minimizes into the "+N" button, not to where it would be.
+                    inMore: !taskBtn.onRow
+                    moreX: taskMore.x
+                    moreY: taskMore.y
+                    moreW: taskMore.width
+                    moreH: taskMore.height
+                    // Win+T on a button behind "+N": the "+N" outlined.
+                    onChosenChanged: { bar.chosenTick = bar.chosenTick + 1 }   // moreChosen read again
+                    onFlashingChanged: { bar.flashTick = bar.flashTick + 1 }   // moreFlashing read again
+                    onActiveChanged: { bar.activeTick = bar.activeTick + 1 }   // moreActive read again
+                    vertical: bar.vertical
+                    // Its place in the row, eased from the old one (not
+                    // after a drop, nor as buttons grow in or ghosts shrink:
+                    // taskSnap) -- and drawn further on by what is left of
+                    // the ghosts before it (ghostShare), back by what the
+                    // new ones before it have still to grow (arriveShare).
+                    rowPlace: taskBtn.place
+                    rowPlaceEased: !bar.taskSnap && Cfg.animateTaskButtons
+                    onRowPlaceChanged: { if (bar.taskSnap) { bar.taskSnap = false } }
+                    // A row moved (not its eased place, which changes each
+                    // frame): which row is in front read again (frontRow).
+                    readonly property int rowIndex: index
+                    onRowIndexChanged: { bar.activeTick = bar.activeTick + 1 }
+                    // (Not animated: its place itself, nothing eased read.)
+                    readonly property real drawnAt: (Cfg.animateTaskButtons ? taskBtn.rowPlace : taskBtn.place)
+                        + (bar.ghostShare > 0 ? bar.ghostShare * bar.ghostsBefore(taskBtn.place, bar.ghostTick, bar.ghosts.count) : 0)
+                        - (bar.arriveShare < 1 ? (1 - bar.arriveShare) * bar.arrivalsBefore(taskBtn.place, bar.arriveTick, bar.arrivals.count) : 0)
+                    // One of the batch growing in: drawn at arriveShare of its length.
+                    grown: bar.arriveShare < 1 && bar.arriving(index, bar.arriveTick, bar.arrivals.count) ? bar.arriveShare : 1
+                    x: bar.vertical ? 0 : bar.taskEdge(taskBtn.drawnAt, bar.taskShownStep)
+                    y: bar.vertical ? bar.taskEdge(taskBtn.drawnAt, bar.taskShownStep) : 0
+                    // (A new one growing in: `grown` of that, from its start.)
+                    width: bar.vertical ? bar.width
+                         : (bar.taskEdge(taskBtn.drawnAt + 1, bar.taskShownStep) - bar.taskEdge(taskBtn.drawnAt, bar.taskShownStep)
+                            - Cfg.taskButtonSpacing.value) * taskBtn.grown
+                    height: bar.vertical ? bar.taskLen * taskBtn.grown : bar.height
+                    // Dragged: within the row. Passed by a dragged one: aside --
+                    // unless it is held over a button's middle, to stack onto it.
+                    // The drags' arithmetic is in places on the row
+                    // (taskDragFrom, taskDragTo, taskDragInto); a drop names
+                    // rows by their keys (rowAt).
+                    // While the last place holds the window in front (swapIn),
+                    // the others go no further than the place before it: a
+                    // button dropped there would have gone behind "+N".
+                    readonly property int lastPlace: bar.swapIn >= 0 && index != bar.swapIn ? bar.taskShown - 2 : bar.taskShown - 1
+                    dragMin: -taskBtn.place * bar.taskStep
+                    dragMax: Math.max(0, taskBtn.lastPlace - taskBtn.place) * bar.taskStep
+                    shift: bar.taskDragInto >= 0 ? 0 : bar.taskShift(taskBtn.place, bar.taskDragFrom, bar.taskDragTo)
+                    stackTarget: bar.taskDragInto == taskBtn.place
+                    onDragMoved: (along, pointer) => {
+                        bar.taskDragFrom = taskBtn.place
+                        bar.taskDragKey = model.key
+                        // Onto another button's middle: armed after a rest
+                        // there; anywhere else, disarmed at once.
+                        let cand = bar.taskInto(pointer, taskBtn.place)
+                        if (cand != bar.taskIntoCandidate) {
+                            bar.taskIntoCandidate = cand
+                            bar.taskDragInto = -1
+                            stackDwellTimer.stop()
+                            if (cand >= 0) { stackDwellTimer.start() }
+                        }
+                        bar.taskDragTo = Math.min(taskBtn.lastPlace, bar.taskSlot(pointer, taskBtn.place))
+                    }
+                    onDragCanceled: { bar.endTaskDrag() }
+                    onDropped: (along, pointer) => {
+                        let to = Math.min(taskBtn.lastPlace, bar.taskSlot(pointer, taskBtn.place))
+                        let into = bar.taskDragInto >= 0 && bar.taskInto(pointer, taskBtn.place) == bar.taskDragInto
+                                   ? bar.taskDragInto : -1
+                        bar.endTaskDrag()
+                        if (into >= 0) { Tasks.stackOnto(model.key, bar.tasks.get(bar.rowAt(into, bar.swapIn, bar.taskShown)).key) }
+                        else if (to != taskBtn.place) {
+                            bar.taskSnap = true
+                            Tasks.move(model.key, bar.tasks.get(bar.rowAt(to, bar.swapIn, bar.taskShown)).key)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Files dragged over the task buttons: nothing is dropped on a
+        // button (the drag shows "no drop" -- accepted with no action, so
+        // its moves are still heard: one refused as it enters is heard no
+        // more), but resting on one brings its window forward (taskDwell).
+        DropArea {
+            id: taskDrop
+            x: taskRow.x
+            y: taskRow.y
+            width: taskRow.width
+            height: taskRow.height
+            onEntered: (drag) => {
+                drag.accept(0)
+                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
+            }
+            onPositionChanged: (drag) => {
+                drag.accept(0)
+                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
+            }
+            onExited: { bar.taskFileFollow(-1) }
+            onDropped: (drop) => {
+                drop.accept(0)
+                bar.taskFileFollow(-1)
+            }
+        }
+
+        // The buttons that do not fit (taskOverflow): "+N" after the last one
+        // shown, a menu of them; a pick is the button's click.
+        Rectangle {
+            id: taskMore
+            visible: bar.taskOverflow > 0
+            // After the last button shown, closing up with them as ghosts shrink.
+            readonly property real drawnAt: bar.taskShown
+                + (bar.ghostShare > 0 ? bar.ghostShare * bar.ghostsBefore(bar.taskShown, bar.ghostTick, bar.ghosts.count) : 0)
+                - (bar.arriveShare < 1 ? (1 - bar.arriveShare) * bar.arrivalsBefore(bar.taskShown, bar.arriveTick, bar.arrivals.count) : 0)
+            x: bar.vertical ? 0 : taskRow.x + bar.taskEdge(taskMore.drawnAt, bar.taskShownStep)
+            y: bar.vertical ? taskRow.y + bar.taskEdge(taskMore.drawnAt, bar.taskShownStep) : 0
+            width: bar.vertical ? parent.width
+                 : bar.taskEdge(taskMore.drawnAt + 1, bar.taskShownStep) - bar.taskEdge(taskMore.drawnAt, bar.taskShownStep)
+                   - Cfg.taskButtonSpacing.value
+            height: bar.vertical ? bar.taskLen : parent.height
+            color: bar.moreActive ? (taskMoreArea.containsMouse ? (Look.dark ? Dil.lighter(Look.buttonActive, 1.15)
+                                                                             : Dil.darker(Look.buttonActive, 1.1))
+                                                                : Look.buttonActive)
+                 : taskMoreArea.containsMouse ? Look.buttonHover : bar.moreFlashing ? Look.attention : "transparent"
+            radius: bar.cornerR
+            border.width: bar.moreChosen && bar.taskOverflow > 0 ? 2 : 0
+            border.color: bar.moreActive ? Look.onAccent : Theme.accent
+            Text {
+                anchors.centerIn: parent
+                text: "+" + bar.taskOverflow
+                font.pixelSize: Cfg.barFontPx
+                color: bar.moreActive ? Look.onAccent
+                     : bar.moreFlashing && !taskMoreArea.containsMouse ? Look.onAttention : Look.text
+            }
+            MouseArea {
+                id: taskMoreArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: {
+                    AppsMenu.close()
+                    if (bar.vertical) { taskMoreMenu.popup(0, 0) } else { taskMoreMenu.open() }
+                }
+            }
+            Menu {
+                id: taskMoreMenu
+                anchorGap: Cfg.menuGap.value
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                Instantiator {
+                    model: bar.taskOverflow
+                    delegate: MenuItem {
+                        id: moreItem
+                        // What its button would show: the window in front in
+                        // a heavier weight, one asking for attention in the
+                        // accent, a minimized one dimmed (they all looked alike).
+                        // Its row (moreRow: with the window in front kept on
+                        // the row, the button it took the place of first).
+                        readonly property int  row: bar.moreRow(index, bar.swapIn, bar.taskShown)
+                        readonly property bool here: moreItem.row < bar.tasks.count
+                        text: moreItem.here ? bar.tasks.get(moreItem.row).title : ""
+                        icon.source: moreItem.here ? bar.tasks.get(moreItem.row).icon : ""
+                        font.weight: moreItem.here && bar.tasks.get(moreItem.row).active ? Font.DemiBold : 0
+                        textColor: !moreItem.here ? Theme.onSurface
+                                 : bar.tasks.get(moreItem.row).flashing ? Look.attention   // as its button
+                                 : bar.tasks.get(moreItem.row).minimized ? Theme.disabledText
+                                 : Theme.onSurface
+                        onTriggered: {
+                            if (moreItem.here) { Tasks.activateButton(bar.tasks.get(moreItem.row).key) }
+                        }
+                        // A right click: the window's menu, from the "+N" button
+                        // (it had none). A stack button's entry: the window it
+                        // is named after (Tasks.frontKey), "Break the stack" too.
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Dil.RightButton
+                            onClicked: {
+                                if (!moreItem.here) { return }
+                                let row = bar.tasks.get(moreItem.row)
+                                taskMoreMenu.close()
+                                moreWinMenu.show(Tasks.frontKey(row.key), row.stack > 0 ? row.key : "")
+                            }
+                        }
+                    }
+                }
+            }
+            WindowMenu {
+                id: moreWinMenu
+                anchors.fill: parent
+                screen: bar.screenName
+            }
+        }
+
+        // The clock, at the right: time over date, in winzoo's patterns,
+        // colours and sizes. A click opens the calendar (Win+N, as winzoo).
+        Rectangle {
+            id: clockBox
+            visible: Cfg.showClock
+            // At the right end; at the bottom of a vertical bar.
+            x: bar.vertical ? 0 : parent.width - width
+            y: bar.vertical ? parent.height - height : 0
+            width: bar.vertical ? parent.width : (Cfg.showClock ? Cfg.clockWidth.value : 0)
+            // Down a vertical bar: its two lines' own height, at least 44 --
+            // fixed at 44, larger clock fonts ran over the language and the
+            // tray above it.
+            height: bar.vertical
+                ? (Cfg.showClock ? Math.max(44, Math.ceil((Cfg.clockTimePx + Cfg.clockDatePx) * 1.35 + Cfg.clockLineSpacing.value + 10)) : 0)
+                : parent.height
+            color: clockArea.containsMouse ? Look.buttonHover : "transparent"
+            radius: bar.cornerR
+
+            Column {
+                anchors.centerIn: parent
+                spacing: Cfg.clockLineSpacing.value
+
+                // Shrunk to fit a narrow clock (a vertical bar's width).
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: clockBox.width - 4
+                    horizontalAlignment: Text.AlignHCenter
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 7
+                    text: Clock.format(Cfg.clockTimeFormat, true)
+                    font.pixelSize: Cfg.clockTimePx
+                    color: Look.clockTimeColor
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: clockBox.width - 4
+                    horizontalAlignment: Text.AlignHCenter
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: 7
+                    text: Clock.format(Cfg.clockDateFormat, false)
+                    font.pixelSize: Cfg.clockDatePx
+                    color: Look.clockDateColor
+                }
+            }
+            // Windows' do not disturb is on: a small moon in the clock's
+            // corner (src/sysicons.cpp follows the state).
+            Text {
+                visible: Clock.quietHours && Cfg.showDoNotDisturb
+                x: parent.width - width - 2
+                y: 2
+                text: "\uE708"   // QuietHours
+                font.family: "SegoeIcons"
+                font.pixelSize: 9
+                color: Look.clockDateColor
+            }
+            MouseArea {
+                id: clockArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: {
+                    AppsMenu.close()
+                    if (Cfg.useOwnCalendar) { bar.openCalendar() } else { Clock.openCalendar() }
+                }
+            }
+
+            // Winzee's own calendar (useOwnCalendar): the time and today's
+            // date as Windows writes them, a month to page through, and
+            // Windows' notifications a click away. Out from the bar at the
+            // clock, as the other menus, on any edge.
+            Menu {
+                id: calendarMenu
+                anchorGap: Cfg.menuGap.value
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                menuWidth: 340
+                // Opened on today, picked: selectedDate below is read once,
+                // when the menu is made, and a day clicked since moves it too.
+                // The grid's "today" ring follows the date by itself.
+                onAboutToShow: {
+                    calendarView.selectedDate = Date.today()
+                    calendarView.showDate(Date.today())
+                }
+
+                Column {
+                    width: 324
+                    spacing: 4
+                    topPadding: 4   // the time off the menu's top edge
+                    Text {
+                        x: 12
+                        text: Clock.timeWithSeconds()
+                        font.pixelSize: 34
+                        font.weight: Font.Light
+                        color: Look.text
+                    }
+                    Text {
+                        x: 12
+                        text: Clock.longDate()
+                        font.pixelSize: 16 * 4 / 3   // 16 pt (the user's choice)
+                        // The popout's own text colour, as the time and the month
+                        // (the accent stood out from them; the user's choice).
+                        color: Look.text
+                    }
+                    DatePicker {
+                        id: calendarView
+                        width: 324
+                        showModeToggle: false
+                        fontSize: 16 * 4 / 3   // 16 pt, not Fluent's 14 px body (the user's choice)
+                        headerFontSize: 14 * 4 / 3   // the month-year button: 14 pt (the same)
+                        selectedDate: Date.today()
+                        wheelEnabled: true
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: dTr("Notifications")
+                    onTriggered: { Clock.openNotifications() }
+                }
+                MenuItem {
+                    text: dTr("Date and time settings")
+                    onTriggered: { Clock.openDateTimeSettings() }
+                }
+            }
+        }
+
+        // Win+B (bar.trayKeyed): what has the keyboard then -- an item of its
+        // own, not the tray's row, which is hidden while every icon is behind
+        // the chevron. Along a horizontal bar the arrows move over the chevron
+        // and the icons, round at the ends; on a vertical bar Left and Right
+        // do, and Up and Down move by a row of the wrapped grid (the chevron
+        // above its first). Home and End: the first and the last. Enter or
+        // Space tells the icon's app (on the chevron: opens the overflow),
+        // the menu key or Shift+F10 opens its menu. Escape and Tab give the
+        // keyboard back to the window in front before: Tab only let it go,
+        // and the bar stayed in front with nothing to type into.
+        Item {
+            id: trayKeys
+            width: 0
+            height: 0
+            Keys.onPressed: {
+                let n = bar.trays.count
+                let chev = trayChevron.visible
+                if (!bar.trayKeyed || (n == 0 && !chev)) { return }
+                let cur = bar.trayKeyChevron || n == 0 ? -1 : Math.max(0, bar.trayKeyIcon)
+                let cols = bar.trayCols
+                if (key == Dil.Key_Left || (key == Dil.Key_Up && !bar.vertical)) {
+                    bar.trayKeyGo(cur - 1)
+                    accepted = true
+                } else if (key == Dil.Key_Right || (key == Dil.Key_Down && !bar.vertical)) {
+                    bar.trayKeyGo(cur + 1)
+                    accepted = true
+                } else if (key == Dil.Key_Up) {
+                    // A vertical bar: a row up; from the first row, the chevron.
+                    if (cur - cols >= 0) { bar.trayKeyGo(cur - cols) }
+                    else if (cur >= 0 && chev) { bar.trayKeyGo(-1) }
+                    accepted = true
+                } else if (key == Dil.Key_Down) {
+                    if (cur < 0) { if (n > 0) { bar.trayKeyGo(0) } }
+                    else if (cur + cols <= n - 1) { bar.trayKeyGo(cur + cols) }
+                    accepted = true
+                } else if (key == Dil.Key_Home) {
+                    bar.trayKeyGo(chev ? -1 : 0)
+                    accepted = true
+                } else if (key == Dil.Key_End) {
+                    bar.trayKeyGo(n > 0 ? n - 1 : -1)
+                    accepted = true
+                } else if (key == Dil.Key_Return || key == Dil.Key_Enter || key == Dil.Key_Space) {
+                    if (cur < 0) { bar.openOverflowByKey() }
+                    else { Tray.keySelect(bar.trays.get(cur).key) }
+                    accepted = true
+                } else if (key == Dil.Key_Menu || (key == Dil.Key_F10 && (modifiers & Dil.ShiftModifier) != 0)) {
+                    if (cur >= 0) { Tray.keyMenu(bar.trays.get(cur).key) }
+                    accepted = true
+                } else if (key == Dil.Key_Escape || key == Dil.Key_Tab || key == Dil.Key_Backtab) {
+                    Tray.keyboardDone(true)
+                    accepted = true
+                }
+            }
+        }
+
+        // The notification area, left of the language (src/tray.cpp: the
+        // primary monitor's bar only, as Windows 11). Each icon's clicks go
+        // to its app as Explorer would send them.
+        Grid {
+            id: trayRow
+            visible: Cfg.showTrayIcons && bar.trays.count > 0
+            // Before the language in a row; on a vertical bar, as many across
+            // as fit, wrapping, over the language.
+            columns: bar.vertical ? bar.trayCols : Math.max(1, bar.trays.count)
+            x: bar.vertical ? (parent.width - width) / 2 : langBox.x - width - (visible ? 4 : 0)
+            y: bar.vertical ? langBox.y - height - (visible ? 4 : 0) : 0
+            spacing: Cfg.trayIconMargin.value
+
+            Repeater {
+                model: bar.trays
+                // A new icon's place, the first time (later ones: its own handlers).
+                onItemAdded: (index, item) => { (item as TrayButton).tellPlace() }
+                delegate: TrayButton {
+                    screen: bar.screenName
+                    slideX: bar.slideX
+                    slideY: bar.slideY
+                    // Where the row is: its place told again as the row moves
+                    // (traybutton.dil rowX, rowY).
+                    rowX: trayRow.x
+                    rowY: trayRow.y
+                    keyed: bar.trayKeyed && !bar.trayKeyChevron && index == Math.max(0, bar.trayKeyIcon)
+                    tick: bar.tick
+                    height: bar.vertical ? bar.trayCellH : bar.height
+                    cornerR: bar.cornerR
+                    onDragMoved: (x, y) => {
+                        bar.trayDragKey = model.key
+                        bar.trayDragFrom = index
+                        bar.trayDragX = x
+                        bar.trayDragY = y
+                    }
+                    // Let go over the chevron (left of the row; above the
+                    // grid on a vertical bar): into the overflow; else to its
+                    // slot. Only while there is a chevron: with every icon on
+                    // the bar (showOverflowTrayIcons) a drop past the row's
+                    // start put the icon in an overflow not shown, and it went
+                    // missing once the overflow came back.
+                    onDropped: (x, y) => {
+                        if (trayChevron.visible && (bar.vertical ? y < 0 : x < 0)) { Tray.hide(model.key) }
+                        else { Tray.move(model.key, bar.traySlot(x, y)) }
+                        bar.trayDragKey = ""
+                    }
+                    onDragCanceled: { bar.trayDragKey = "" }
+                }
+            }
+        }
+
+        // Where a dragged tray icon will go.
+        Rectangle {
+            visible: !bar.vertical && bar.trayDragKey != "" && bar.trayDragX >= 0
+                     && bar.traySlot(bar.trayDragX, 0) != bar.trayDragFrom
+            // Dragged right, it goes after the icon it is let go on: the mark after it.
+            x: trayRow.x + (bar.traySlot(bar.trayDragX, 0) > bar.trayDragFrom ? bar.traySlot(bar.trayDragX, 0) + 1
+                                                                               : bar.traySlot(bar.trayDragX, 0)) * bar.trayPitch - 2
+            y: 4
+            width: 2
+            height: parent.height - 8
+            color: Look.accent
+        }
+
+        // ...and on a vertical bar, where the icons wrap into rows: beside the
+        // cell it will take (it had no mark there at all).
+        Rectangle {
+            id: trayMarkV
+            readonly property int slot: bar.traySlot(bar.trayDragX, bar.trayDragY)
+            readonly property int row: Math.floor(trayMarkV.slot / bar.trayCols)
+            readonly property int col: trayMarkV.slot - trayMarkV.row * bar.trayCols
+            visible: bar.vertical && bar.trayDragKey != "" && bar.trayDragY >= 0
+                     && trayMarkV.slot != bar.trayDragFrom
+            // Dragged on, it goes after the icon it is let go on: the mark after it.
+            x: trayRow.x + (trayMarkV.slot > bar.trayDragFrom ? trayMarkV.col + 1 : trayMarkV.col) * bar.trayPitch - 2
+            y: trayRow.y + trayMarkV.row * (bar.trayCellH + Cfg.trayIconMargin.value)
+            width: 2
+            height: bar.trayCellH
+            color: Look.accent
+        }
+
+        // The overflow's chevron, left of the tray icons: its icons in a
+        // popup. Shown while a tray icon is dragged too: let go on it, the
+        // icon goes into the overflow.
+        Rectangle {
+            id: trayChevron
+            visible: Cfg.showTrayIcons && !Cfg.showOverflowTrayIcons
+                     && (bar.overflow.count > 0 || bar.trayDragKey != "")
+            // Left of the tray's row; above its grid on a vertical bar.
+            x: bar.vertical ? 0 : trayRow.x - width
+            y: bar.vertical ? trayRow.y - height : 0
+            width: bar.vertical ? parent.width : (visible ? bar.trayPitch : 0)
+            height: bar.vertical ? (visible ? bar.trayPitch : 0) : parent.height
+            radius: bar.cornerR
+            color: (chevronArea.containsMouse
+                    || (bar.trayDragKey != "" && (bar.vertical ? bar.trayDragY < 0 : bar.trayDragX < 0)))
+                   ? Look.buttonHover : "transparent"
+            // The keyboard is on it (Win+B): outlined, as an icon is.
+            border.width: bar.trayKeyed && bar.trayKeyChevron ? 2 : 0
+            border.color: Look.accent
+            Text {
+                anchors.centerIn: parent
+                // Toward where the popup opens: up for a bottom (or floating)
+                // bar, down for a top one, out to the side for a left or a
+                // right one -- it pointed up there too. Segoe
+                // Fluent Icons' ChevronDown, ChevronRight, ChevronLeft, ChevronUp.
+                text: Cfg.position == BarPosition.Top ? "\uE70D"
+                    : Cfg.position == BarPosition.Left ? "\uE76C"
+                    : Cfg.position == BarPosition.Right ? "\uE76B"
+                    : "\uE70E"
+                font.family: "SegoeIcons"
+                font.pixelSize: 12
+                color: Look.text
+            }
+            // Its place in the bar window, told as a tray icon tells its own
+            // (traybutton.dil tellPlace: on its bar's tick, and as it changes):
+            // a key on an icon behind it is told to its app there (Win+B).
+            property int tick: bar.tick
+            function tellPlace() {
+                if (!trayChevron.visible) {
+                    Tray.chevronPlaced(bar.screenName, 0, 0, 0, 0, Screen.devicePixelRatio)
+                    return
+                }
+                let at = chevronArea.mapToGlobal(0, 0)
+                // Where it is with the bar in sight (bar.slideX, slideY).
+                Tray.chevronPlaced(bar.screenName, at.x - bar.slideX, at.y - bar.slideY, trayChevron.width,
+                                   trayChevron.height, Screen.devicePixelRatio)
+            }
+            onTickChanged: { trayChevron.tellPlace() }
+            onVisibleChanged: { trayChevron.tellPlace() }
+            onWidthChanged: { trayChevron.tellPlace() }
+            // ...and as it moves: an icon come to or gone from the tray's row
+            // moves the chevron without resizing it, and its old place was the
+            // one told until the clock's next tick (up to a minute).
+            onXChanged: { trayChevron.tellPlace() }
+            onYChanged: { trayChevron.tellPlace() }
+            MouseArea {
+                id: chevronArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: {
+                    AppsMenu.close()
+                    if (bar.vertical) { overflowMenu.popup(0, 0) } else { overflowMenu.open() }
+                }
+            }
+            Menu {
+                id: overflowMenu
+                // Out from the bar, as the buttons' menus.
+                anchorGap: Cfg.menuGap.value
+                // Beside a vertical bar: kept this far from it (it opens at the bar and the
+                // work area, which ends at the bar, pushes it clear).
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                topMargin: 0
+                bottomMargin: 0
+                // As wide as its grid, said from what the grid is made of -- its
+                // columns of tray buttons (traybutton.dil's width), trayIconMargin
+                // apart -- and not from overflowGrid.width: the grid is laid out
+                // inside the menu, so its width read here is a layout cycle.
+                menuWidth: overflowGrid.columns * (Cfg.trayIconSize.value + 2 * Cfg.trayIconPadding.value + 4)
+                           + (overflowGrid.columns - 1) * Cfg.trayIconMargin.value + 16
+                // Closed: the keys are the bar's again, while it has them.
+                onClosed: {
+                    bar.overKeyAt = -1
+                    if (bar.trayKeyed) { trayKeys.forceActiveFocus() }
+                }
+                Grid {
+                    id: overflowGrid
+                    columns: Math.min(5, Math.max(1, bar.overflow.count))
+                    spacing: Cfg.trayIconMargin.value
+                    // The overflow's icons by keyboard: the arrows over the
+                    // grid, Enter or Space to the icon's app, the menu key or
+                    // Shift+F10 its menu. Escape is the menu's own (it
+                    // closes, and the keys go back to the bar).
+                    Keys.onPressed: {
+                        let n = bar.overflow.count
+                        if (bar.overKeyAt < 0 || n == 0) { return }
+                        let cur = Math.max(0, Math.min(n - 1, bar.overKeyAt))
+                        let cols = overflowGrid.columns
+                        if (key == Dil.Key_Left) {
+                            bar.overKeyAt = cur > 0 ? cur - 1 : n - 1
+                            accepted = true
+                        } else if (key == Dil.Key_Right) {
+                            bar.overKeyAt = cur < n - 1 ? cur + 1 : 0
+                            accepted = true
+                        } else if (key == Dil.Key_Up) {
+                            if (cur - cols >= 0) { bar.overKeyAt = cur - cols }
+                            accepted = true
+                        } else if (key == Dil.Key_Down) {
+                            if (cur + cols <= n - 1) { bar.overKeyAt = cur + cols }
+                            accepted = true
+                        } else if (key == Dil.Key_Home) {
+                            bar.overKeyAt = 0
+                            accepted = true
+                        } else if (key == Dil.Key_End) {
+                            bar.overKeyAt = n - 1
+                            accepted = true
+                        } else if (key == Dil.Key_Return || key == Dil.Key_Enter || key == Dil.Key_Space) {
+                            let k = bar.overflow.get(cur).key
+                            overflowMenu.close()
+                            Tray.keySelect(k)
+                            accepted = true
+                        } else if (key == Dil.Key_Menu || (key == Dil.Key_F10 && (modifiers & Dil.ShiftModifier) != 0)) {
+                            // The network icon's menu is its button's own, here
+                            // in the overflow, which stays up for it (as for a
+                            // right click on it); an app's menu is the app's.
+                            let row = bar.overflow.get(cur)
+                            if (row.kind != TrayKind.NetworkIcon) { overflowMenu.close() }
+                            Tray.keyMenu(row.key)
+                            accepted = true
+                        }
+                    }
+                    Repeater {
+                        model: bar.overflow
+                        delegate: TrayButton {
+                            screen: bar.screenName
+                            inOverflow: true
+                            // Within the icons there are now, as the keys clamp it (trayKeyIcon).
+                            keyed: bar.overKeyAt >= 0 && index == Math.min(bar.overflow.count - 1, bar.overKeyAt)
+                            height: bar.trayCellH
+                            cornerR: bar.cornerR
+                            onUsed: { overflowMenu.close() }
+                            // Dragged out of the grid: back on the bar.
+                            onDropped: (x, y) => {
+                                if (x < 0 || y < 0 || x > overflowGrid.width || y > overflowGrid.height) {
+                                    Tray.show(model.key, -1)
+                                    overflowMenu.close()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The input language ("EN-US"), left of the clock; a click opens
+        // Windows' input switcher.
+        Rectangle {
+            id: langBox
+            visible: Cfg.showLangIndicator && bar.language != ""
+            // Before the clock; over it on a vertical bar.
+            x: bar.vertical ? 0 : clockBox.x - width
+            y: bar.vertical ? clockBox.y - height : 0
+            width: bar.vertical ? parent.width : (visible ? langText.width + 12 : 0)
+            height: bar.vertical ? (visible ? 30 : 0) : parent.height
+            color: langArea.containsMouse ? Look.buttonHover : "transparent"
+            radius: bar.cornerR
+
+            Text {
+                id: langText
+                anchors.centerIn: parent
+                text: bar.language
+                font.pixelSize: Cfg.barFontPx
+                color: Look.text
+            }
+            MouseArea {
+                id: langArea
+                anchors.fill: parent
+                hoverEnabled: true
+                onClicked: (mouse) => {
+                    bar.langList = Clock.languages()
+                    bar.langNow = Clock.currentLanguage()
+                    AppsMenu.close()
+                    if (bar.vertical) { langMenu.popup(0, 0) } else { langMenu.open() }
+                }
+            }
+            Menu {
+                id: langMenu
+                // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
+                anchorGap: Cfg.menuGap.value
+                // Beside a vertical bar: kept this far from it (it opens at the bar and the
+                // work area, which ends at the bar, pushes it clear).
+                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+                // The room a menu has is the work area, which ends at the bar: no
+                // margin from that edge, only the gap.
+                topMargin: 0
+                bottomMargin: 0
+                Instantiator {
+                    model: bar.langList.length
+                    delegate: MenuItem {
+                        text: bar.langList[index]
+                        checkable: true
+                        checked: index == bar.langNow
+                        onTriggered: { Clock.setLanguage(index) }
+                    }
+                }
+                MenuSeparator {}
+                MenuItem {
+                    text: dTr("Language settings")
+                    onTriggered: { Clock.languageSettings() }
+                }
+            }
+        }
+
+        // Right-click on the empty bar: winzoo's main menu (its "New pinned
+        // folder" is "New pinned group...", its "Export settings" the settings'
+        // Backup page). A floating bar: dragged by its empty space, its place kept.
+        MouseArea {
+            anchors.fill: parent
+            z: -1
+            acceptedButtons: Dil.LeftButton | Dil.RightButton
+            property real pressX: 0
+            property real pressY: 0
+            property bool moving: false
+            onPressed: (mouse) => {
+                // A press on the empty bar closes a Windows flyout in front,
+                // as on Windows' own taskbar (the bar never takes activation).
+                Clock.dismissWindowsFlyout()
+                // ...and ends the tray's keyboard (Win+B), the window in
+                // front before given the keyboard back: the outline stayed,
+                // the shell's own windows not being followed (src/tray.cpp).
+                if (Tray.keyboardScreen != "") { Tray.keyboardDone(true) }
+                moving = bar.floating && mouse.button == Dil.LeftButton
+                pressX = mouse.x
+                pressY = mouse.y
+            }
+            onPositionChanged: (mouse) => {
+                if (!moving) { return }
+                // The window moves under the pointer: the press point stays put in it.
+                Host.moveFloatingBar("", mouse.x - pressX, mouse.y - pressY, Screen.devicePixelRatio, false)
+            }
+            onReleased: (mouse) => {
+                if (moving) {
+                    moving = false
+                    Host.moveFloatingBar("", 0, 0, Screen.devicePixelRatio, true)   // its place kept
+                }
+            }
+            // Cancelled mid-drag (the bar's window lost the press): the bar is
+            // where it was dragged to, so that place is the one kept -- it
+            // was back at the old one after a restart.
+            onCanceled: {
+                if (moving) {
+                    moving = false
+                    Host.moveFloatingBar("", 0, 0, Screen.devicePixelRatio, true)
+                }
+            }
+            onClicked: (mouse) => {
+                if (mouse.button == Dil.RightButton) {
+                    bar.updatesPending = AppsMenu.updatesPending()   // read as the menu opens
+                    bar.binPinned = Pins.recycleBinPinned(bar.screenName)
+                    mainMenu.popup(mouse.x, mouse.y)
+                }
+            }
+        }
+
+        Menu {
+            id: mainMenu
+            // Opened at the mouse, but the work area (which ends at the bar)
+            // pushes it clear of the bar: kept Cfg.menuGap.value from it, as the
+            // buttons' menus are, not the Fluent margin's 12 px.
+            topMargin: Cfg.position == BarPosition.Top ? Cfg.menuGap.value : -1
+            bottomMargin: Cfg.position == BarPosition.Bottom ? Cfg.menuGap.value : -1
+            leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+            rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+            MenuItem {
+                text: dTr("Run...")
+                onTriggered: { AppsMenu.action(AppsAction.Run) }
+            }
+            MenuItem {
+                text: dTr("Task Manager")
+                onTriggered: { AppsMenu.action(AppsAction.TaskManager) }
+            }
+            Menu {
+                title: dTr("Power")
+                MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
+                MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
+                MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
+                MenuItem { visible: bar.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
+                MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
+                MenuItem { visible: bar.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
+                MenuItem { text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: dTr("Pin a program...")
+                onTriggered: { Pins.askPinProgram(bar.screenName) }
+            }
+            MenuItem {
+                text: dTr("New pinned group...")
+                onTriggered: { Pins.newGroup(bar.screenName) }
+            }
+            // The Recycle Bin as a pin (src/pins.h): opened by a click, files
+            // dropped on it go into it, its menu empties it.
+            MenuItem {
+                visible: !bar.binPinned
+                text: dTr("Pin the Recycle Bin")
+                onTriggered: { Pins.pinRecycleBin(bar.screenName) }
+            }
+            MenuItem {
+                text: dTr("Rebuild icon cache")
+                onTriggered: { Host.rebuildIcons() }
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: dTr("Settings...")
+                onTriggered: { Host.openSettings() }
+            }
+            MenuSeparator {}
+            MenuItem {
+                text: dTr("Restart Winzee")
+                onTriggered: { Host.restart() }
+            }
+            MenuItem {
+                text: dTr("Exit Winzee")
+                onTriggered: { Host.quit() }
+            }
+        }
+    }
+
+    // The clock and the language are read again as Clock.tick moves: the
+    // shell's one clock (src/clock.cpp), at each minute's start -- each
+    // second's while the format shows seconds or a bar's calendar is open
+    // (its time with seconds: said here) -- and at once when something it
+    // shows changed. Each bar had a timer of its own before.
+    property bool clockSeconds: calendarMenu.opened
+    onClockSecondsChanged: { Clock.wantSeconds(bar.clockSeconds) }
+}

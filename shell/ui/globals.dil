@@ -1,0 +1,400 @@
+// What every one of the shell's windows reads: the theme's colours (Look)
+// and the settings (Cfg). What each module of the C++ under them offers is
+// its own global, in api_<module>.dil -- Host (src/app.cpp), Tasks, Jumps,
+// Pins, Clock, AppsMenu, SettingsUi, Tray -- imported by the files that use it.
+
+// The theme's colours: winzoo's (src/Theme.h), derived from the preset's
+// taskbar and accent colours as its ThemeDetail::Derive does, by
+// src/settings.cpp (apply_theme). The defaults are winzoo's Default theme.
+global Look
+{
+    readonly property bool  dark:        true
+    readonly property color barBg:       "#1E1E1E"
+    readonly property color buttonBg:    "#323232"   // taskbar lighter by 20 (darker on a light one)
+    readonly property color buttonHover: "#2A4F72"   // buttonBg 25 % toward the accent
+    readonly property color buttonActive:"#0078D4"   // the window in front: the accent
+    readonly property color buttonBorder:"#282828"
+    readonly property color accent:      "#0078D4"
+    readonly property color text:        "#E8E8E8"
+    readonly property color textDim:     "#838383"   // halfway taskbar -> text
+    readonly property color menuBg:      "#242424"
+    readonly property color menuHover:   "#1E4366"
+    readonly property color separator:   "#323232"
+    // Winzee's own, from the same two colours: a progress bar's track (the
+    // taskbar 30 lighter, or 45 darker on a light one), text over the accent
+    // (black or white, whichever reads on it), and a folder's glyph (Winzoo's
+    // amber, deeper on a light theme).
+    readonly property color progressTrack: "#3C3C3C"
+    readonly property color onAccent:      "#FFFFFF"
+    readonly property color folder:        "#E8B54A"
+    // A button's progress by the state its app set (ITaskbarList3), as
+    // Windows colours them: green while it runs (TBPF_NORMAL), red when it
+    // failed (TBPF_ERROR), amber while paused (TBPF_PAUSED) -- deeper ones on
+    // a light theme, to read on it. And what dims a minimized window's button
+    // (minimizedIndicatorDim): black over a dark bar, white over a light one.
+    readonly property color progressOk:     "#16A34A"
+    readonly property color progressError:  "#C42B1C"
+    readonly property color progressPaused: "#BEA000"
+    readonly property color shade:          "#000000"
+    // A window asking for attention (flashing): its button's colour, Windows'
+    // orange, and the text over it.
+    readonly property color attention:      "#C9620E"
+    readonly property color onAttention:    "#FFFFFF"
+    // The colour settings that follow the theme while left at their default
+    // (src/settings.cpp apply_theme_colors): the separators (the theme's soft
+    // line on a light bar), the clock's time and date (the theme's text and
+    // dimmed text). Set any of them and it is that colour on every theme.
+    readonly property color separatorColor: "#464646"
+    readonly property color clockTimeColor: "#F0F0F0"
+    readonly property color clockDateColor: "#6E6E6E"
+}
+
+// The choices among Cfg's settings. Their values are the numbers winzee.db
+// keeps them as (Winzoo's own numbering), so their order is fixed. Keep each
+// one 0, 1, 2, ... with no gaps: src/settings.cpp takes an enum's range as its
+// lowest to its highest value, so a gap would let a stored number in that is
+// none of its values.
+
+// Winzoo's TaskbarPosition. Left and Right lay the bar out vertically.
+enum BarPosition { Top, Bottom, Left, Right, Floating }
+// Winzoo's TaskbarMonitorMode: a bar on every monitor, or the primary's only.
+enum MonitorMode { EveryMonitor, PrimaryOnly }
+// A stack of task buttons on the bar: its first window's button, or a stack
+// button (every window in its column).
+enum StackStyle { FirstWindow, StackButton }
+// How a minimized window's button shows it: a small bar under the button,
+// or the button dimmed (minimizedIndicatorDim).
+enum MinimizedIndicator { Bar, Dimmed }
+// How a button shows its app's progress (ui/progressfill.dil): the whole
+// button filled as far as it has come, or a thin bar along its bottom.
+enum ProgressStyle { WholeButton, BarBelow }
+// Winzoo's AppMenuLayout: the list, a grid of tiles, classic (two columns,
+// Windows 7's), classic with rounded corners.
+enum AppMenuLayout { List, Grid, Classic, ClassicRounded }
+// When an app's windows share one button (combineTaskButtons): always, or
+// only while the buttons no longer fit on a bar.
+enum CombineWhen { Always, WhenFull }
+// What shows behind a translucent bar (barTranslucent): the desktop as it
+// is, a blur of it, or Windows' acrylic (a wider blur, with its grain).
+enum BarBackdrop { Clear, Blur, Acrylic }
+// What a middle click on a task button does (middleClickClose, once a switch:
+// its 0 and 1 stored, backed up or imported from Winzoo keep their meaning),
+// and on a pinned app (a new instance with NewInstance; otherwise nothing).
+enum MiddleClick { DoNothing, CloseWindow, NewInstance }
+
+// Winzee's settings: every one there is, under the key winzee.db, a backup and
+// a Winzoo import name it by, and its default -- the value written here. This
+// is their one declaration: src/settings.cpp walks it through
+// Cfg::reflection() to load and save them (only what differs from the default
+// is stored), reset them, clamp a ranged int to its range and list them for the
+// Backup page, and C++ reads them typed (ui::Cfg::showClock(),
+// ui::Cfg::thickness().value). The window code reads them as Cfg.<key>.
+// Readonly: only src/settings.cpp writes them, through its set_*().
+
+// An int setting with a range: kept within min..max (src/settings.cpp clamps
+// what is set or loaded). An int with none, an enum (its values are its
+// range), a bool, a colour and a text are plain properties.
+struct IntSetting
+{
+    value: int
+    min: int
+    max: int
+}
+
+global Cfg reflect
+{
+    // ---- Taskbar
+    readonly property BarPosition position: BarPosition.Bottom
+    readonly property IntSetting theme: IntSetting { value: 0, min: 0, max: 11 }   // winzoo's 11 presets, 10 = Custom; 11 = Windows' own colours
+    readonly property IntSetting thickness: IntSetting { value: 40, min: 28, max: 120 }
+    readonly property IntSetting leftRightHeight: IntSetting { value: 300, min: 20, max: 600 }
+    readonly property int floatX: 100
+    readonly property int floatY: 100
+    readonly property IntSetting floatWidth: IntSetting { value: 400, min: 100, max: 100000 }
+    readonly property MonitorMode taskbarMonitorMode: MonitorMode.EveryMonitor
+    readonly property bool showAppMenuOnAllMonitors: true
+    readonly property bool showCurrentMonitorAppsOnly: true
+    // Winzee's own: buttons for the windows of every virtual desktop (off, as
+    // Windows: the desktop in front's only).
+    readonly property bool showAllDesktops: false
+    readonly property bool openAppsOnSameMonitor: true
+    // Winzee's own: the windows put back on their monitors after the displays
+    // went off and the monitors came back (window_places.h).
+    readonly property bool keepWindowPlaces: true
+    readonly property bool showTitlesOnVertical: false
+    // Winzee's own: the bar out of sight until the pointer
+    // reaches its edge of the screen (DIL's AppBarWindow.autoHide: it reserves
+    // no room then). How long after the pointer left it goes, and how long
+    // its slide takes (ms; 0: no slide). Not a floating bar.
+    readonly property bool autoHide: false
+    readonly property IntSetting autoHideDelay: IntSetting { value: 400, min: 0, max: 5000 }
+    readonly property IntSetting autoHideSlideMs: IntSetting { value: 160, min: 0, max: 1000 }
+
+    // ---- Buttons
+    readonly property IntSetting maxButtonWidth: IntSetting { value: 180, min: 48, max: 400 }
+    readonly property IntSetting minButtonWidth: IntSetting { value: 48, min: 24, max: 400 }
+    readonly property IntSetting appButtonIconSize: IntSetting { value: 48, min: 16, max: 64 }
+    // Winzee's own: the pinned apps' icon size (Winzoo used the buttons' one),
+    // and the gaps between pinned apps and between task buttons (px).
+    readonly property IntSetting pinnedIconSize: IntSetting { value: 24, min: 16, max: 64 }
+    readonly property IntSetting pinnedSpacing: IntSetting { value: 0, min: 0, max: 40 }
+    readonly property IntSetting taskButtonSpacing: IntSetting { value: 2, min: 0, max: 40 }
+    // Winzee's own (bar.dil): while the mouse is on the task buttons they
+    // keep their width as windows close (narrower only, for one that opens),
+    // spreading out once it leaves; and the buttons sliding to their new
+    // places and sizes, over taskButtonAnimationMs (ms).
+    readonly property bool adaptiveButtonSizes: true
+    readonly property bool animateTaskButtons: true
+    readonly property IntSetting taskButtonAnimationMs: IntSetting { value: 100, min: 20, max: 1000 }
+    // Winzee's own: a window's button growing in as it opens and shrinking
+    // away as it closes (src/tasks.cpp TaskArrival, TaskGhost; bar.dil arriveShare, ghostShare), over
+    // buttonOpenCloseMs (ms).
+    readonly property bool animateButtonOpenClose: true
+    readonly property IntSetting buttonOpenCloseMs: IntSetting { value: 100, min: 20, max: 1000 }
+    readonly property IntSetting menuGap: IntSetting { value: 2, min: 0, max: 40 }   // winzee's own: Winzoo kept its menus well clear of the bar
+    // Winzee's own (bar.dil swapIn): more buttons than fit, and the window in
+    // front behind "+N" -- its button takes the last place on the row, the
+    // one there going behind "+N" for the while.
+    readonly property bool keepFrontButtonShown: true
+    // Winzee's own: a window's live preview on hover, and its width (dp).
+    readonly property bool showThumbnails: false
+    readonly property IntSetting thumbnailWidth: IntSetting { value: 220, min: 120, max: 480 }
+    // Winzee's own: the mouse on a preview shows that window alone, the
+    // others as glass outlines (Windows' Aero Peek).
+    readonly property bool peekOnPreview: false
+    // Winzee's own: how long the mouse rests on a button before
+    // its preview shows, and how long a preview stays up after the mouse left
+    // (so a move to the next button keeps it), ms (src/thumbs.cpp).
+    readonly property IntSetting thumbnailShowDelay: IntSetting { value: 400, min: 0, max: 3000 }
+    readonly property IntSetting thumbnailHideDelay: IntSetting { value: 120, min: 0, max: 2000 }
+    readonly property MiddleClick middleClickClose: MiddleClick.CloseWindow
+    // Winzee's own: a click on the button of the window in
+    // front minimizes it, as Windows; off, the click leaves it as it is.
+    readonly property bool clickMinimizesFront: true
+    // Winzee's own: how long the mouse rests on something before
+    // its tooltip shows, ms (the bar's, its popups' and the apps menu's).
+    readonly property IntSetting tooltipDelay: IntSetting { value: 500, min: 0, max: 3000 }
+    // Winzee's own: a jump list's recent, frequent and the app's
+    // own items, at most this many between them (its tasks besides).
+    readonly property IntSetting jumpListItems: IntSetting { value: 10, min: 1, max: 40 }
+    // Winzee's own: task buttons dragged into the user's order (kept whatever
+    // order Windows lists the windows in), and a new window of an app put by
+    // its app's buttons, or where that app's buttons were last left.
+    readonly property bool reorderTaskButtons: true
+    readonly property bool keepAppOrder: true
+    // Winzee's own: a task button dragged onto another stacks them (tasks.cpp).
+    readonly property bool stackTaskButtons: false
+    readonly property IntSetting stackOpenDelay: IntSetting { value: 300, min: 0, max: 2000 }   // ms on a stack before its column opens
+    // Winzee's own, ms: a dragged button held over another this
+    // long before they stack (bar.dil stackDwellTimer), and a column closed
+    // this long after the mouse left it and its button (taskbutton.dil).
+    readonly property IntSetting stackDragDelay: IntSetting { value: 450, min: 0, max: 3000 }
+    readonly property IntSetting stackCloseDelay: IntSetting { value: 350, min: 0, max: 3000 }
+    readonly property StackStyle stackStyle: StackStyle.StackButton
+    // Winzee's own: an app's windows stacked by themselves, as
+    // Windows' "combine taskbar buttons" (src/tasks.cpp auto_combine) --
+    // always, or while the buttons no longer fit on a bar. Stacks made by
+    // hand stay as they are.
+    readonly property bool combineTaskButtons: false
+    readonly property CombineWhen combineWhen: CombineWhen.Always
+    readonly property bool showRightClickGap: true
+    readonly property bool showMinimizedIndicator: true
+    readonly property MinimizedIndicator minimizedIndicatorType: MinimizedIndicator.Dimmed
+    readonly property IntSetting minimizedIndicatorW: IntSetting { value: 10, min: 2, max: 40 }
+    readonly property IntSetting minimizedIndicatorH: IntSetting { value: 4, min: 1, max: 20 }
+    readonly property IntSetting minimizedIndicatorDim: IntSetting { value: 44, min: 0, max: 100 }
+    // -1: the theme's control radius (Winzee's default; Winzoo's was 0, square).
+    readonly property IntSetting buttonOutlineRadius: IntSetting { value: -1, min: -1, max: 32 }
+    readonly property bool showPinnedAppsAsButtons: false
+    readonly property bool pinnedAppsAsButtonsWhenOpen: true
+    readonly property bool pinnedAppsPerMonitor: true
+    readonly property bool showSeparators: false
+    readonly property color separatorColor: "#464646"
+    readonly property bool showProgressBars: true
+    // Winzee's own: the whole button, or Winzoo's bar along the bottom
+    // (progressBarHeight high). Its colour is the state's either way (green,
+    // yellow, red: Look.progressOk...) -- Winzoo's progressBarUseThemeColor
+    // and progressBarColor are gone with that (the user's choice);
+    // a value of theirs in winzee.db, a backup or Winzoo's settings is skipped.
+    readonly property ProgressStyle progressBarStyle: ProgressStyle.WholeButton
+    readonly property IntSetting progressBarHeight: IntSetting { value: 3, min: 1, max: 10 }
+    // Winzee's own: how solid the whole-button fill is, in %, on the other
+    // buttons and on the one of the window in front (80 each by default, the
+    // user's choice).
+    readonly property IntSetting progressBarOpacityInactive: IntSetting { value: 80, min: 10, max: 100 }
+    readonly property IntSetting progressBarOpacityActive: IntSetting { value: 80, min: 10, max: 100 }
+
+    // ---- Tray and status
+    readonly property bool showLangIndicator: true
+    readonly property bool showTrayIcons: true
+    // Winzee's own: Windows' network icon in winzee's tray (src/network.h).
+    readonly property bool showNetworkIcon: true
+    // Winzee's own (src/sysicons.h): Windows' volume icon drawn from glyphs in
+    // the theme's colour, with the level it has now; a battery icon, which
+    // Windows sends no tray icon for.
+    readonly property bool ownVolumeIcon: true
+    readonly property bool showBatteryIcon: true
+    // Winzee's own (src/sysicons.h): Windows Security's state as
+    // a shield, while Windows' own Security icon is not in the tray; and a
+    // mark while Windows Update waits for a restart (off by default:
+    // Windows 11 shows its own, MoNotificationUx.exe's).
+    readonly property bool showSecurityIcon: true
+    readonly property bool showUpdatesIcon: false
+    // Winzoo's showWinzooCustomIcons (its own volume and network icons) is not
+    // kept: Winzee's tray shows Windows' own volume icon, and its network icon
+    // is showNetworkIcon. A Winzoo import or an old backup skips it.
+    // An app's tray icon that came with no picture: its program's icon instead.
+    readonly property bool trayIconFallbackExe: false
+    readonly property bool showOverflowTrayIcons: false   // winzee's meaning: no overflow (off: the chevron)
+    readonly property IntSetting trayIconSize: IntSetting { value: 22, min: 12, max: 48 }
+    readonly property IntSetting trayIconPadding: IntSetting { value: 0, min: 0, max: 20 }
+    readonly property IntSetting trayIconMargin: IntSetting { value: 0, min: 0, max: 20 }
+
+    // ---- Clock
+    readonly property bool showClock: true
+    // Winzee's own: winzee's own calendar instead of Windows' Notification
+    // Center, which is then left alone (off: Windows' opens by the bar at
+    // the top, src/core/notification_center.h).
+    readonly property bool useOwnCalendar: true
+    // Winzee's own: a moon in the clock's corner while do not disturb is on.
+    readonly property bool showDoNotDisturb: true
+    readonly property IntSetting clockWidth: IntSetting { value: 80, min: 40, max: 400 }
+    // Between the time and the date; below 0 the two lines draw closer.
+    readonly property IntSetting clockLineSpacing: IntSetting { value: 0, min: -6, max: 20 }
+    readonly property string clockTimeFormat: "$hh:$mm"
+    readonly property string clockDateFormat: "$dd/$mm/$yyyy"
+    readonly property IntSetting clockTimeFontSize: IntSetting { value: 12, min: 6, max: 36 }   // points
+    readonly property IntSetting clockDateFontSize: IntSetting { value: 10, min: 6, max: 36 }
+    readonly property color clockTimeColor: "#F0F0F0"
+    readonly property color clockDateColor: "#6E6E6E"
+
+    // ---- Colours
+    readonly property bool useCustomTaskbarColor: false
+    readonly property color customTaskbarColor: "#1E1E1E"
+    readonly property color customThemeTaskbar: "#282837"
+    readonly property color customThemeAccent: "#785AC8"
+    // Winzee's own: a translucent bar (DIL's AppBarWindow
+    // seeThrough and backdrop). What shows behind it; how solid the bar's own
+    // colour is over that, and the task buttons' faces (%); and the bar solid
+    // again while its apps menu is open on its monitor.
+    readonly property bool barTranslucent: false
+    readonly property BarBackdrop barBackdrop: BarBackdrop.Blur
+    readonly property IntSetting barOpacity: IntSetting { value: 60, min: 0, max: 100 }
+    readonly property IntSetting barButtonOpacity: IntSetting { value: 70, min: 0, max: 100 }
+    readonly property bool barSolidWithMenu: false
+
+    // ---- Apps menu
+    readonly property bool appMenuPinnedPerMonitor: true
+    readonly property AppMenuLayout appMenuLayout: AppMenuLayout.List
+    readonly property IntSetting appMenuWidth: IntSetting { value: 280, min: 120, max: 800 }
+    readonly property IntSetting appMenuMaxHeight: IntSetting { value: 600, min: 100, max: 2000 }
+    readonly property IntSetting appMenuEntryHeight: IntSetting { value: 36, min: 20, max: 80 }
+    readonly property IntSetting appMenuGridCols: IntSetting { value: 4, min: 1, max: 12 }
+    readonly property IntSetting appMenuGridRows: IntSetting { value: 5, min: 1, max: 20 }
+    // Winzee's own: one text size for every layout (list, grid, classic), in
+    // tenths of a px as fontSize (160: 16.0). Replaces winzoo's
+    // appMenuListFontSize and appMenuGridFontSize (points).
+    readonly property IntSetting appMenuFontSize: IntSetting { value: 170, min: 80, max: 280 }
+    readonly property IntSetting appMenuMargin: IntSetting { value: 0, min: 0, max: 40 }
+    readonly property IntSetting appMenuPadding: IntSetting { value: 6, min: 0, max: 40 }
+    // Winzoo's None, Submenus, All. None and Submenus both open folders in
+    // place here, so None is taken as Submenus: the settings window offered
+    // "Folders" twice. 0 saved or imported reads as 1.
+    readonly property IntSetting appMenuFlattenMode: IntSetting { value: 1, min: 1, max: 2 }
+    readonly property bool appMenuSearchEnabled: true
+    readonly property bool appMenuSearchFuzzy: true
+    readonly property bool appMenuSearchSystem: true
+    readonly property bool appMenuSearchSystemDynamic: true
+    // Winzee's own: a search's results, at most this many apps
+    // and, after them, this many of Windows' tools (src/apps.cpp).
+    readonly property IntSetting appMenuSearchMaxApps: IntSetting { value: 60, min: 1, max: 500 }
+    readonly property IntSetting appMenuSearchMaxTools: IntSetting { value: 10, min: 1, max: 50 }
+    readonly property bool appMenuSidebarEnabled: true
+    // 50 (the user's choice; Winzoo's was 40).
+    readonly property IntSetting appMenuSidebarWidth: IntSetting { value: 50, min: 4, max: 120 }
+    readonly property bool appMenuSidebarShowExplorer: true
+    readonly property bool appMenuSidebarShowSettings: true
+    readonly property bool appMenuSidebarShowPower: true
+    readonly property IntSetting appMenuClassicPanelWidth: IntSetting { value: 180, min: 80, max: 400 }
+    // Winzee's own: classic's left column, the most used apps
+    // under the pins, at most this many (0: none).
+    readonly property IntSetting appMenuClassicMostUsed: IntSetting { value: 8, min: 0, max: 30 }
+    readonly property bool appMenuClassicShowDocuments: true
+    readonly property bool appMenuClassicShowPictures: true
+    readonly property bool appMenuClassicShowMusic: true
+    readonly property bool appMenuClassicShowDownloads: true
+    readonly property bool appMenuClassicShowRecentItems: true
+    readonly property bool appMenuClassicShowThisPC: true
+    readonly property bool appMenuClassicShowControlPanel: true
+    readonly property bool appMenuClassicShowWinSettings: true
+    readonly property bool appMenuClassicShowRun: true
+    readonly property bool appMenuClassicShowShutDown: true
+
+    // ---- winzee's own (no winzoo setting to import)
+    // Where the Win key opens the apps menu: 0 the monitor of the window in
+    // front (Windows' Start does so), 1 the mouse's.
+    readonly property IntSetting appMenuOpenOn: IntSetting { value: 0, min: 0, max: 1 }
+    // The apps menu's corners, Windows 11's own (DWM): 0 the theme's rounding
+    // (8 px), 1 small (4 px), 2 square.
+    readonly property IntSetting appMenuCorners: IntSetting { value: 0, min: 0, max: 2 }
+    // Which bars show the tray: 0 the primary monitor's, 1 the one named by
+    // trayIconsMonitor ("\\.\DISPLAY3"; not there: the primary's), 2 all.
+    readonly property IntSetting trayIconsOn: IntSetting { value: 2, min: 0, max: 2 }
+    readonly property string trayIconsMonitor: ""
+    // How letters become pixels, as Filo's ui.textRender: 0 winzee's own
+    // (smooth), 1 DirectWrite, 2 DirectWrite + ClearType.
+    readonly property IntSetting textRender: IntSetting { value: 2, min: 0, max: 2 }
+    // Text sizes, in tenths of a px (170: 17.0), as Filo's ui.fontSize: the
+    // app's own windows and controls (the settings window, menus, tooltips),
+    // and the bar's texts (task titles, the language). The clock keeps winzoo's
+    // own sizes; the apps menu has appMenuFontSize.
+    readonly property IntSetting fontSize: IntSetting { value: 172, min: 80, max: 280 }
+    readonly property IntSetting barFontSize: IntSetting { value: 163, min: 80, max: 280 }
+    // Winzee's own: none of winzee's tooltips (the bar's buttons, pins, tray
+    // icons, the apps menu's). An app's own tray pop-up is still its own.
+    readonly property bool hideTooltips: false
+    // ...or only those on the bar itself (task buttons, pins, tray icons):
+    // its menus and pop-ups keep theirs.
+    readonly property bool hideTaskbarTooltips: false
+    // ...or only the task buttons' (the windows' titles): pins and tray icons
+    // keep theirs.
+    readonly property bool hideTaskButtonTooltips: true
+    // ...or only the pinned apps' on the bar (their names): task buttons and
+    // tray icons keep theirs.
+    readonly property bool hidePinnedTooltips: false
+
+    // ---- Shortcuts (winzee's own). The keys are taken from Windows by
+    // winzee.dll while winzee's bars are up (src/core/link.cpp, told by
+    // src/link.cpp's IpcShortcuts); one switched off is Windows' own again.
+    readonly property bool keyWinOpensAppsMenu: true    // the Win key alone
+    readonly property bool keyCtrlEscOpensAppsMenu: true
+    readonly property bool keyWinDigits: true           // Win+1..9, 0 (with Shift, Ctrl, Alt)
+    readonly property bool keyWinT: true                // Win+T, Win+Shift+T
+    readonly property bool keyWinB: true                // Win+B
+    // A task button clicked with Shift held: another instance of its app (as
+    // Windows' taskbar).
+    readonly property bool shiftClickNewInstance: true
+
+    // ---- What the windows read, worked out from the settings above. Bound,
+    // so reflection lists them with no setter: src/settings.cpp neither loads
+    // nor stores them.
+    // Left or right: the bar laid out vertically.
+    readonly property bool vertical: position == BarPosition.Left || position == BarPosition.Right
+    // The text sizes in px (the settings keep tenths: 170 is 17.0): the app's
+    // own windows (settings, dialogs), the bar's texts, the apps menu's.
+    readonly property real fontPx: fontSize.value / 10.0
+    readonly property real barFontPx: barFontSize.value / 10.0
+    readonly property real appMenuFontPx: appMenuFontSize.value / 10.0
+    // The clock's sizes in px (the settings keep Winzoo's points).
+    readonly property real clockTimePx: clockTimeFontSize.value * 4.0 / 3.0
+    readonly property real clockDatePx: clockDateFontSize.value * 4.0 / 3.0
+    // No tooltips on the bar's own items (hideTooltips or hideTaskbarTooltips),
+    // none on task buttons (any of the three), none on pins (likewise).
+    readonly property bool barTooltipsOff: hideTooltips || hideTaskbarTooltips
+    readonly property bool taskButtonTooltipsOff: hideTooltips || hideTaskbarTooltips || hideTaskButtonTooltips
+    readonly property bool pinTooltipsOff: hideTooltips || hideTaskbarTooltips || hidePinnedTooltips
+    // How solid the task buttons' faces are, 0..1 (1 on a bar that is not
+    // translucent). The bar's own colour is each bar's to work out (bar.dil
+    // barAlpha: solid while its apps menu is open, with barSolidWithMenu).
+    readonly property real barButtonAlpha: barTranslucent ? barButtonOpacity.value / 100.0 : 1.0
+}

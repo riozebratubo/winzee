@@ -1,0 +1,139 @@
+// One window's menu: its jump list first (Winzoo's order), then pin, minimize,
+// close and Force close (Windows' End task). Shared by the task button (its own window, and a stack
+// column entry's -- the column had no menu at all) and the
+// bar's "+N" button (a window behind it). The menu opens from whatever this
+// Item fills: the button the window belongs to.
+//
+// show(key, stackKey): read what the menu needs now and open it. `stackKey`:
+// the stack's button the window is in ("" none), for "Break the stack".
+
+native {
+#include "src/tasks.h"
+}
+
+import "globals.dil"
+import "api_jumps.dil"
+import "api_tasks.dil"
+import "api_pins.dil"
+import "api_apps.dil"
+
+WindowMenu : Item {
+    id: wm
+
+    // The bar's monitor (Screen.name), for Pin / Unpin.
+    property string screen: ""
+    // Beside a vertical bar (left or right), out from a horizontal one.
+    property bool sideways: Cfg.vertical
+
+    // What the menu is for, as show() read it.
+    property string key: ""
+    property string stackKey: ""
+    property JumpList jumps: JumpList {}
+    property bool pinnedNow: false
+    property bool menuPinnedNow: false
+    // The window may be pinned: it did not ask not to be
+    // (PKEY_AppUserModel_PreventPinning), and something can be pinned for it.
+    property bool canPinNow: true
+    property bool minimizedNow: false
+    // What "Force close" ends ("" not offered): Tasks.endTaskTarget.
+    property string endTarget: ""
+
+    function show(k: string, sk: string) {
+        wm.key = k
+        wm.stackKey = sk
+        // The jump list, read now: what the app offers at this moment.
+        wm.jumps = Jumps.forWindow(k)
+        wm.pinnedNow = Pins.isPinned(wm.screen, k)
+        wm.menuPinnedNow = AppsMenu.windowPinned(wm.screen, k)
+        wm.canPinNow = Pins.canPinWindow(k)
+        wm.minimizedNow = Tasks.isMinimized(k)
+        // "End task": Windows offers it (its For developers setting) and the
+        // window's process could be held for it (src/tasks.h).
+        wm.endTarget = Tasks.endTaskTarget(k)
+        if (wm.sideways) { menu.popup(0, 0) } else { menu.open() }
+    }
+
+    Menu {
+        id: menu
+        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value
+        // away: the button is the bar's whole height.
+        anchorGap: Cfg.menuGap.value
+        // Beside a vertical bar: kept this far from it.
+        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+        // The room a menu has is the work area, which ends at the bar: no
+        // margin from that edge, only the gap.
+        topMargin: 0
+        bottomMargin: 0
+        MenuItem {
+            visible: wm.jumps.rows.length > 0
+            enabled: false
+            text: wm.jumps.heading
+            font.weight: Font.DemiBold
+        }
+        Instantiator {
+            model: wm.jumps.rows.length
+            delegate: MenuItem {
+                id: winJump
+                // A later section's heading: bold, a line above it (it read
+                // as one more greyed-out entry).
+                readonly property bool head: wm.jumps.rows[index].isHeading
+                text: wm.jumps.rows[index].name
+                enabled: !winJump.head
+                font.weight: winJump.head ? Font.DemiBold : 0
+                onTriggered: { Jumps.open(wm.jumps.rows[index], wm.screen) }
+                Rectangle {
+                    visible: winJump.head
+                    x: 8
+                    y: 0
+                    width: parent.width - 16
+                    height: 1
+                    color: Theme.outlineVariant
+                }
+            }
+        }
+        MenuSeparator { visible: wm.jumps.rows.length > 0 }
+        // A stack's window: its windows spread on the bar where it was.
+        MenuItem {
+            visible: wm.stackKey != ""
+            text: dTr("Break the stack")
+            onTriggered: { Tasks.breakStack(wm.stackKey) }
+        }
+        // Pinned already: Unpin, as Windows' taskbar offers (the menu had
+        // nothing for it).
+        MenuItem {
+            visible: wm.pinnedNow || wm.canPinNow
+            text: wm.pinnedNow ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
+            onTriggered: {
+                if (wm.pinnedNow) { Pins.unpinWindow(wm.screen, wm.key) } else { Pins.pinWindow(wm.screen, wm.key) }
+            }
+        }
+        MenuItem {
+            visible: wm.menuPinnedNow || wm.canPinNow
+            text: wm.menuPinnedNow ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
+            onTriggered: {
+                if (wm.menuPinnedNow) { AppsMenu.unpinWindow(wm.screen, wm.key) } else { AppsMenu.pinWindow(wm.screen, wm.key) }
+            }
+        }
+        MenuItem {
+            text: dTr("Minimize")
+            enabled: !wm.minimizedNow
+            onTriggered: { Tasks.minimize(wm.key) }
+        }
+        // Another instance of the window's app (Shift+click does the same).
+        MenuItem {
+            text: dTr("New window")
+            onTriggered: { Tasks.launchNew(wm.key, wm.screen) }
+        }
+        MenuItem {
+            text: dTr("Close window")
+            onTriggered: { Tasks.close(wm.key) }
+        }
+        // Last, as on Windows' taskbar: force-ends the app (src/tasks.h).
+        MenuItem {
+            visible: wm.endTarget != ""
+            text: dTr("Force close")
+            onTriggered: { Tasks.endTask(wm.endTarget) }
+        }
+    }
+}

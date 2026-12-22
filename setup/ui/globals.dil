@@ -1,0 +1,44 @@
+// What the setup window sees of src/installer.cpp: what it found (SetupState's
+// properties, set from C++ only) and what it may ask for (SetupOps).
+
+native {
+#include "src/installer.h"
+}
+
+global SetupState
+{
+    readonly property string thisVersion: ""        // the Winzee this installer carries
+    readonly property string installedVersion: ""   // "" when Winzee is not installed
+    readonly property string installDir: ""         // where it is installed, or would be
+    // installedVersion against thisVersion: 0 not installed, 1 older (an
+    // upgrade), 2 the same, 3 newer.
+    readonly property int    relation: 0
+    // Winzee registered in Explorer from another folder than installDir (a
+    // development build, install.bat): that folder. "" when none.
+    readonly property string otherRegistration: ""
+    // This folder holds Winzee's files and is not the installed copy itself:
+    // Install, Upgrade and Reinstall can be offered.
+    readonly property bool   canInstall: false
+    readonly property bool   fromInstallDir: false   // this installer is the installed one (Apps & features)
+    readonly property string missing: ""             // the files this folder (or the pack) lacks, comma separated
+    // The files come from this installer itself (package\pack_setup.py packed
+    // them in), not from its folder.
+    readonly property bool   packed: false
+    readonly property string packError: ""           // packed, but the pack can't be read: why
+    readonly property list<string> packedFiles: []   // a line each: name, size, packed size
+    readonly property bool   busy: false
+    readonly property string task: ""                // what busy is doing, for the heading
+    readonly property list<string> log: []           // each step, as it is done
+    readonly property string result: ""              // the last action's outcome
+    readonly property bool   failed: false           // ... and whether it failed
+    readonly property bool   rebootNeeded: false     // files in use were left to be removed at restart
+}
+
+global SetupOps
+{
+    // Install, upgrade or reinstall: the same steps (src/installer.cpp).
+    function install() native { wz::setup::install(); }
+    function uninstall(removeData: bool) native { wz::setup::uninstall(removeData); }
+    function openFolder() native { wz::setup::open_folder(); }
+    function close() native { wz::setup::close(); }
+}

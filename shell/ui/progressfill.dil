@@ -1,0 +1,106 @@
+// What an app tells its taskbar button of its progress (ITaskbarList3), drawn
+// over a button's face -- a task button's (taskbutton.dil) and a stack's
+// column entry's (stackitem.dil) alike. Written first in the face, under its
+// icon and title.
+//
+// Two ways (Cfg.progressBarStyle): the whole button filled from its start as
+// far as the progress has come -- the default -- or a thin bar along its
+// bottom on a dark track (Winzoo's, progressBarHeight). In both the colour is
+// the state the app set, as Windows' own taskbar colours it: green while it
+// runs (TBPF_NORMAL, and TBPF_INDETERMINATE), yellow while paused
+// (TBPF_PAUSED), red on an error (TBPF_ERROR). (It was the theme's accent, or
+// a colour of the user's, for a running one: the user's choice.)
+//
+// Indeterminate: a third of the button (or of the track) sweeping along it,
+// as Windows shows it; animated only then, and only while its button shows.
+
+import "globals.dil"
+import "api_tasks.dil"
+
+ProgressFill : Item {
+    id: fill
+
+    property Progress progressState: Progress.NoProgress
+    property real     progress: 0      // 0..1
+    property real     cornerR: 0       // the face's corner radius
+    property bool     live: true       // its button is shown (the sweep runs only then)
+    // Its button is the window in front: the fill lighter, so the face's
+    // accent still says so (at 0.6 the button in front read as any other
+    // green one).
+    property bool     active: false
+    // The face's border, left showing: the whole-button fill is drawn inside it.
+    property real     inset: 1
+
+    // Normal at 0 (an app that set its value back to 0 once done, which
+    // SetProgressValue's rule reads as TBPF_NORMAL, src/core/taskband.cpp):
+    // nothing shown -- the bar along the bottom showed its empty track for
+    // good, as Windows' own taskbar shows nothing.
+    readonly property bool  empty: fill.progressState == Progress.Normal && fill.progress <= 0
+    readonly property bool  shown: Cfg.showProgressBars && fill.progressState != Progress.NoProgress && !fill.empty
+    readonly property bool  whole: Cfg.progressBarStyle == ProgressStyle.WholeButton
+    readonly property bool  sweeping: fill.progressState == Progress.Indeterminate
+    readonly property real  part: Math.max(0, Math.min(1, fill.progress))
+    readonly property color tint: fill.progressState == Progress.Error ? Look.progressError
+                                : fill.progressState == Progress.Paused ? Look.progressPaused
+                                : Look.progressOk
+
+    // 0..1 along the sweep, over and over.
+    property real sweep: 0
+    SequentialAnimation on sweep {
+        running: fill.shown && fill.sweeping && fill.live
+        loops: Animation.Infinite
+        NumberAnimation { to: 1.0; duration: 1400; easing.type: Easing.InOutQuad }
+        NumberAnimation { to: 0.0; duration: 0 }
+    }
+
+    // The whole button: the face's own shape in the state's colour, see-through
+    // enough for the title over it to read, shown through a window as wide as
+    // the progress (or, sweeping, a third of the button moving along it) -- so
+    // its corners are the face's at both ends, never squares poking out of them.
+    // Inside the face's border (inset), which stays drawn.
+    Item {
+        id: inner
+        visible: fill.shown && fill.whole
+        x: fill.inset
+        y: fill.inset
+        width: Math.max(0, fill.width - 2 * fill.inset)
+        height: Math.max(0, fill.height - 2 * fill.inset)
+        Item {
+            id: shownPart
+            x: fill.sweeping ? fill.sweep * inner.width * 4 / 3 - inner.width / 3 : 0
+            y: 0
+            width: fill.sweeping ? inner.width / 3 : inner.width * fill.part
+            height: inner.height
+            clip: true
+            Rectangle {
+                x: -shownPart.x
+                y: 0
+                width: inner.width
+                height: inner.height
+                radius: Math.max(0, fill.cornerR - fill.inset)
+                color: fill.tint
+                // Two settings, in %: the button in front's and the others'.
+                opacity: (fill.active ? Cfg.progressBarOpacityActive.value : Cfg.progressBarOpacityInactive.value) / 100.0
+            }
+        }
+    }
+
+    // A bar along the bottom, on a dark track.
+    Rectangle {
+        id: track
+        visible: fill.shown && !fill.whole
+        x: 1
+        y: fill.height - height - 1
+        width: fill.width - 2
+        height: Cfg.progressBarHeight.value
+        color: Look.progressTrack
+        clip: true
+        Rectangle {
+            x: fill.sweeping ? fill.sweep * track.width * 4 / 3 - track.width / 3 : 0
+            y: 0
+            height: parent.height
+            width: fill.sweeping ? parent.width / 3 : parent.width * fill.part
+            color: fill.tint
+        }
+    }
+}

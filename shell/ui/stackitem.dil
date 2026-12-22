@@ -1,0 +1,201 @@
+// One window of a stack's column (taskbutton.dil, stackTaskButtons): drawn
+// as a task button, the bar's thickness tall. Left click: the window
+// (Tasks.activate; with Shift, a new instance); middle click: as a task
+// button's (middleClickClose); right click: its window's menu. Dragged (left button, past 6 px):
+// its face follows the pointer along the column, and the column puts it at
+// the place let go; let go outside the column, it leaves the stack (or, on
+// the stack's own button, becomes its first): Tasks.stackDrop.
+
+import "globals.dil"
+import "api_tasks.dil"
+import "progressfill.dil"
+
+StackItem : Item {
+    id: item
+
+    required property string key
+    required property string title
+    required property string icon
+    required property bool   active
+    required property bool   minimized
+    // What the app tells its taskbar button (ITaskbarList3), drawn as the
+    // bar's buttons draw it: a download in a stacked window shows here too.
+    required property Progress progressState
+    required property real   progress
+    required property string overlay
+    required property bool   flashing
+
+    // The bar's monitor (Screen.name): where a Shift+click's new instance opens.
+    property string screen: ""
+
+    // How far its face is drawn from its place along the column: the
+    // pointer's way while dragged, else `shift` (stepping aside for another).
+    property real shift: 0
+    property bool moved: false
+    property real pressAt: 0
+    property real pressX: 0
+    property real dragDelta: 0
+    property bool leftPress: false
+    property bool dropDone: false
+    readonly property real offset: item.moved ? item.dragDelta : item.shift
+    readonly property bool hovered: area.containsMouse
+    z: item.moved ? 10 : 0
+
+    // Where the face's middle is along the column (its holder's y), and
+    // whether the pointer left the column across it (x outside its width).
+    signal dragMoved(real along)
+    signal dropped(real along, bool outside)
+    signal dragCanceled()
+    signal used()   // a click handled: the column may close
+    signal menuAsked()   // a right click: its window's menu (taskbutton.dil openEntryMenu)
+
+    property real iconPx: Math.max(16, Math.min(Cfg.appButtonIconSize.value, item.height - 16))
+
+    Rectangle {
+        id: face
+        x: 0
+        y: 2 + item.offset
+        width: item.width
+        height: item.height - 4
+        radius: (Cfg.buttonOutlineRadius.value < 0 ? Theme.controlRadius : Cfg.buttonOutlineRadius.value)
+        // As a task button's: the window in front wins over hover (a shade
+        // off the accent while hovered); one being dragged shows the hover.
+        color: item.moved ? Look.buttonHover
+             : item.active ? (area.containsMouse ? (Look.dark ? Dil.lighter(Look.buttonActive, 1.15)
+                                                              : Dil.darker(Look.buttonActive, 1.1))
+                                                 : Look.buttonActive)
+             : area.containsMouse ? Look.buttonHover
+             : item.flashing ? Look.attention
+             : Look.buttonBg
+        border.width: 1
+        border.color: Look.buttonBorder
+
+        // The progress, as the bar's buttons draw it (progressfill.dil).
+        ProgressFill {
+            anchors.fill: parent
+            progressState: item.progressState
+            progress: item.progress
+            cornerR: face.radius
+            active: item.active
+            live: item.visible
+        }
+
+        Image {
+            id: img
+            x: 6
+            anchors.verticalCenter: parent.verticalCenter
+            width: item.iconPx
+            height: item.iconPx
+            source: item.icon
+            sourceSize.width: Math.round(item.iconPx * Screen.devicePixelRatio)
+            sourceSize.height: Math.round(item.iconPx * Screen.devicePixelRatio)
+            asynchronous: true
+        }
+        Text {
+            id: titleText
+            anchors.left: img.right
+            anchors.leftMargin: 6
+            anchors.right: parent.right
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            text: item.title
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.barFontPx
+            color: item.active && !item.moved ? Look.onAccent : item.flashing && !area.containsMouse && !item.moved ? Look.onAttention : Look.text
+        }
+        // The overlay icon, on the icon's bottom-right corner (taskbutton.dil).
+        Image {
+            visible: item.overlay != ""
+            x: img.x + img.width - width * 0.75
+            y: img.y + img.height - height * 0.75
+            width: Math.round(item.iconPx * 0.55)
+            height: width
+            source: item.overlay
+            smooth: true
+        }
+        // Minimized: dimmed, as Winzoo's type 1 indicator (the column has no
+        // room under it for the small bar).
+        Rectangle {
+            visible: item.minimized && Cfg.showMinimizedIndicator
+            anchors.fill: parent
+            radius: parent.radius
+            color: Look.shade
+            opacity: Cfg.minimizedIndicatorDim.value / 200.0
+        }
+    }
+
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Dil.LeftButton | Dil.MiddleButton | Dil.RightButton
+        // The column is a Menu, its content in a scroll view: an up/down drag
+        // was taken for a scroll and the press cancelled, never released, so
+        // no drag inside the column ever dropped (traced).
+        preventStealing: true
+        // Its whole title while the mouse rests on one cut short ("..."), when
+        // no preview says it (showThumbnails off).
+        ToolTip.text: item.title
+        ToolTip.visible: !Cfg.hideTooltips && containsMouse && titleText.truncated && item.title != "" && !item.moved
+                         && !Cfg.showThumbnails
+        ToolTip.delay: Cfg.tooltipDelay.value
+        // The window's preview beside the column while the mouse rests on its
+        // entry, as a task button's (src/thumbs.cpp): a stack's windows had
+        // none.
+        onContainsMouseChanged: {
+            if (area.containsMouse && !item.moved) { Tasks.hover(item.key, item.screen) } else { Tasks.unhover(item.key) }
+        }
+        onPressed: (mouse) => {
+            Tasks.hideThumbnail()
+            item.moved = false
+            item.dropDone = false
+            item.pressAt = mouse.y
+            item.pressX = mouse.x
+            item.leftPress = mouse.button == Dil.LeftButton
+        }
+        // Taken anyway: the face goes back, nothing moved. The column told
+        // only of a drag there was (as a task button and a tray icon tell).
+        onCanceled: {
+            let was = item.moved
+            item.moved = false
+            item.dragDelta = 0
+            if (was) { item.dragCanceled() }
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed || !item.leftPress) { return }
+            item.dragDelta = mouse.y - item.pressAt
+            if (!item.moved && (Math.abs(item.dragDelta) > 6 || Math.abs(mouse.x - item.pressX) > 6)) { item.moved = true }
+            if (item.moved) { item.dragMoved(item.y + item.height / 2 + item.dragDelta) }
+        }
+        onReleased: (mouse) => {
+            if (item.moved) {
+                let along = item.y + item.height / 2 + item.dragDelta
+                let outside = mouse.x < 0 || mouse.x > item.width
+                item.moved = false
+                item.dragDelta = 0
+                item.dropDone = true
+                item.dropped(along, outside)
+            }
+        }
+        onClicked: (mouse) => {
+            if (item.moved || item.dropDone) { return }
+            if (mouse.button == Dil.RightButton) {
+                item.menuAsked()   // the column closes as the menu opens
+                return
+            }
+            if (mouse.button == Dil.MiddleButton) {
+                if (Cfg.middleClickClose == MiddleClick.CloseWindow) {
+                    Tasks.close(item.key)
+                } else if (Cfg.middleClickClose == MiddleClick.NewInstance) {
+                    Tasks.launchNew(item.key, item.screen)
+                }
+            } else if (Cfg.shiftClickNewInstance && Tasks.shiftHeld()) {
+                // As a task button's: another instance of its app.
+                Tasks.launchNew(item.key, item.screen)
+            } else {
+                Tasks.activate(item.key)
+            }
+            item.used()
+        }
+    }
+}

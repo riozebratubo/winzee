@@ -1,0 +1,80 @@
+// A task button that left its bar (its window closed, moved to another
+// monitor, went into a stack): drawn in its place in the row, as it looked --
+// its icon, title and whether it was in front -- shrinking away from its end
+// while the buttons after it close up (animateButtonOpenClose; src/tasks.cpp
+// TaskGhost). Its shrinking is the bar's (bar.dil ghostShare): one clock for
+// the ghosts and the buttons after them, so the space a ghost gives up is
+// the space they take, over buttonOpenCloseMs. (Each ghost had a clock of
+// its own, and the buttons after it slid up on taskButtonAnimationMs, drawn
+// over it: the close took the slide's time, whatever its own setting.)
+// Nothing about it can be clicked.
+
+import "globals.dil"
+import "api_tasks.dil"
+
+TaskGhostButton : Item {
+    id: ghost
+
+    required property int    ghostId
+    required property string title
+    required property string icon
+    required property bool   active
+
+    property bool vertical: false
+    // Its length along the bar at full size (a button's, without the gap
+    // after it), and its size across the bar.
+    property real fullLen: 0
+    property real across: 0
+    // The share of its length still drawn, 1 -> 0 (the bar's ghostShare).
+    property real share: 1
+
+    width: ghost.vertical ? ghost.across : ghost.fullLen * ghost.share
+    height: ghost.vertical ? ghost.fullLen * ghost.share : ghost.across
+    clip: true
+
+    // The face as taskbutton.dil draws it (not hovered: the pointer is
+    // elsewhere, or on the button that slides in), narrowing with the ghost
+    // -- its rounded end kept, the title cut short as a narrow button's is;
+    // the icon stays where it was, laid out for the full size.
+    property real inset: 2
+    property real fullW: ghost.vertical ? ghost.across : ghost.fullLen
+    property real fullH: ghost.vertical ? ghost.fullLen : ghost.across
+    property real iconPx: Math.max(16, Math.min(Cfg.appButtonIconSize.value, ghost.fullH - 2 * ghost.inset - 12))
+    property bool iconOnly: ghost.fullW < ghost.iconPx + 40
+
+    Rectangle {
+        id: face
+        y: ghost.inset
+        width: ghost.width
+        height: Math.max(0, ghost.height - 2 * ghost.inset)
+        radius: (Cfg.buttonOutlineRadius.value < 0 ? Theme.controlRadius : Cfg.buttonOutlineRadius.value)
+        color: ghost.active ? Look.buttonActive : Dil.alpha(Look.buttonBg, Cfg.barButtonAlpha)
+        border.width: 1
+        border.color: Look.buttonBorder
+
+        // The icon the button showed: the same source and size, so the same
+        // picture -- drawn while the window was there, kept by the icon
+        // provider for after it is gone (src/engine/win_icons.cpp g_drawn).
+        Image {
+            id: img
+            x: ghost.iconOnly ? (ghost.fullW - width) / 2 : 6
+            y: (ghost.fullH - 2 * ghost.inset - height) / 2
+            width: ghost.iconPx
+            height: ghost.iconPx
+            source: ghost.icon
+            sourceSize.width: Math.round(ghost.iconPx * Screen.devicePixelRatio)
+            sourceSize.height: Math.round(ghost.iconPx * Screen.devicePixelRatio)
+        }
+
+        Text {
+            visible: !ghost.iconOnly
+            x: img.x + img.width + 6
+            width: Math.max(0, face.width - x - 6)
+            anchors.verticalCenter: img.verticalCenter
+            text: ghost.title
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.barFontPx
+            color: ghost.active ? Look.onAccent : Look.text
+        }
+    }
+}

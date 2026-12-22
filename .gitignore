@@ -1,0 +1,23 @@
+# --- Build output ---
+build/
+out/
+/install/
+CMakeSettings.json
+CMakeUserPresets.json
+
+# --- IDE / editor ---
+.vs/
+.vscode/
+*.user
+*.suo
+
+# --- Third-party apps & reference sources (external, not ours) ---
+refs/
+third_party/
+
+# --- Python cache from analysis tools ---
+__pycache__/
+*.pyc
+
+# where DIL is on this machine (find-dil.cmake, the build scripts)
+dil-root.txt

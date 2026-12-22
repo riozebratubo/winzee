@@ -1,0 +1,44 @@
+// The clock, the calendar and the language indicator (src/clock.cpp).
+
+global Clock controller
+{
+    // Windows' do not disturb is on (src/sysicons.cpp): the mark by the clock.
+    readonly property bool quietHours: false
+
+    // Winzee's own calendar asked for from the keyboard (Win+N): the bar on
+    // `monitor` (its Screen.name) opens it.
+    signal calendarAsked(monitor: string)
+    // Moved at each second's or minute's start by the one clock of the shell
+    // (src/clock.cpp), and at once when something the clock or the language
+    // shows changed (the input language, the window in front, the system's
+    // time, the format): everything below that reads it is worked out again
+    // then, on every bar. Not moved while the session is locked or the
+    // displays are off; moved as they come back. (It was moved by every bar's
+    // own timer -- each bar's texts read again on every bar's tick -- and the
+    // timers ran on while nobody could see the bars.)
+    readonly property int tick: 0
+    // The milliseconds to the next such start -- a second's when `pattern`
+    // shows seconds ($ss) or `seconds` asks, else a minute's.
+    function delay(pattern: string, seconds: bool) -> int reads()
+    // A bar shows seconds now (its calendar open: the time with seconds), or
+    // no longer: the clock ticks each second while any bar does.
+    function wantSeconds(on: bool)
+    function format(pattern: string, isTime: bool) -> string reads(tick)
+    function language() -> string reads(tick)
+    function openCalendar()
+    // Winzee's own calendar: its heading (Windows' formats), and Windows'
+    // own Notification Center from it.
+    function longDate() -> string reads(tick)
+    function timeWithSeconds() -> string reads(tick)
+    function openNotifications()
+    function openDateTimeSettings()
+    // A Windows flyout in front (Quick Settings, the Notification Center)
+    // closed, as a click on Windows' own taskbar closes it.
+    function dismissWindowsFlyout() -> bool
+    // The language indicator's menu (winzoo's): the installed layouts, the
+    // one in use, a pick switches the window in front.
+    function languages() -> list<string> reads(tick)
+    function currentLanguage() -> int reads(tick)
+    function setLanguage(index: int)
+    function languageSettings()
+}

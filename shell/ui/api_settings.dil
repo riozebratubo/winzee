@@ -1,0 +1,53 @@
+// The settings window (src/settings_ui.cpp) and its Backup page (src/backup.cpp).
+
+// What a settings row edits: a switch, a number, one of its `choices`, a
+// text, a colour (its text "#RRGGBB").
+enum SettingKind { OnOff = 1, Number = 2, Choice = 3, TextEntry = 4, ColourEntry = 5 }
+
+// A row of the settings window.
+struct SettingRow
+{
+    key: string
+    label: string
+    hint: string
+    kind: SettingKind
+    on: bool
+    num: int               // the number, or the choice's index
+    min: int
+    max: int
+    text: string
+    choices: list<string>
+    sub: bool              // under the switch it depends on, indented
+    tenths: bool           // a number kept in tenths: 165 shows as 16.5
+    themeAtMin: bool       // the number's lowest value is "the theme's own", shown as "Default"
+    live: bool             // false: winzee keeps it but does not use it yet
+}
+
+global SettingsUi controller
+{
+    // The Backup page's last export or import.
+    readonly property string backupStatus: ""
+
+    // The window shown: put back where it was last left.
+    function windowShown()
+    function categories() -> list<string> reads()
+    function showCategory(name: string)
+    function search(text: string)
+    function setBool(key: string, v: bool)
+    function setInt(key: string, v: int)
+    function setText(key: string, v: string)
+    function setColor(key: string, colour: color)
+    function resetAll()
+    // A number kept in tenths shown ("16.5"), and typed text read back.
+    function tenthsText(v: int) -> string reads()
+    function parseTenths(text: string) -> int reads()
+    // The Backup page: Windows' Save / Open dialogs, then the file.
+    function exportSettings()
+    function importSettings()
+    // About: the version, and the third-party licences.
+    function version() -> string reads()
+    function thirdPartyNotices() -> string reads()
+    // A source text from C++ (a settings category's name), translated as
+    // dTr translates the .dil's own (src/tr.h).
+    function trText(source: string) -> string reads()
+}

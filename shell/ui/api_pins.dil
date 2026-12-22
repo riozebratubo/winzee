@@ -1,0 +1,133 @@
+// Pinned apps and pinned groups (src/pins.cpp): what the shell's windows ask
+// of them, and what they announce.
+
+// A pinned app, or a pinned group of apps (winzoo called them pinned folders
+// -- "folder" is kept for pins of Explorer folders, later).
+struct PinRow
+{
+    token: string                // as stored: the path, or winzoo's group token
+    path: string                 // an app's path; "" for a group
+    name: string
+    icon: string                 // image://wzfile/<n>: the app's, or the group's cover; "" a group with none
+    group: bool
+    at: int                      // its place in the saved list (a running app's pin may be left out)
+    childPaths: list<string>     // a group's apps
+    childNames: list<string>
+    childIcons: list<string>
+    // A group's own options (its Options window): its popup shows its apps'
+    // icons only, in a grid this many columns across.
+    iconsOnly: bool
+    columns: int
+}
+
+// A pin as a menu (or a drag) saw it: the bar's monitor (Screen.name), its
+// place in that bar's saved list (PinRow.at) and its token there
+// (PinRow.token). src/pins.cpp finds it again where it is now if the list
+// changed meanwhile (another bar's edit), and does nothing when it is gone.
+struct PinRef
+{
+    screen: string
+    at: int
+    token: string
+}
+
+// An app of a pinned group, as its menu saw it: its place in the group and
+// its path, found again the same way.
+struct ChildRef
+{
+    at: int
+    path: string
+}
+
+global Pins controller
+{
+    // `screen` is always the bar's (or apps menu's) Screen.name.
+
+    // ---- launching -------------------------------------------------------
+    function launch(path: string, screen: string)
+    // A pinned app (a bar pin, an app of a group): with its Options' folder.
+    function launchPin(path: string, screen: string)
+    // Files dropped from Explorer (one path a line) onto an app pin's middle:
+    // opened with it. False: the pin takes no files (a folder) -- they are
+    // pinned instead.
+    function openWith(path: string, files: string, screen: string) -> bool
+
+    // ---- pinning ---------------------------------------------------------
+    function pinWindow(screen: string, key: string)
+    function unpin(pin: PinRef)
+    // A window's menu's Unpin: the pins it runs as, off the bar.
+    function unpinWindow(screen: string, key: string)
+    // A pin dragged onto another's place (both on the same bar).
+    function move(from: PinRef, to: PinRef)
+    // A file pinned at `at` of the bar's saved list (-1: the end): a drop
+    // from Explorer on the pins; false when its app is pinned there already.
+    function pinPathAt(screen: string, path: string, at: int) -> bool
+    // "Pin a program...": Windows' Open dialog, the file chosen pinned.
+    function askPinProgram(screen: string)
+    function isPinned(screen: string, key: string) -> bool reads()
+    // The window did not ask not to be pinned (PKEY_AppUserModel_PreventPinning).
+    function canPinWindow(key: string) -> bool reads()
+
+    // ---- the Recycle Bin as a pin ----------------------------------------
+    // Pinned from the bar's menu; files dropped on its pin go into it
+    // (openWith). Whether a pin is the bin, whether the bar has it, whether
+    // it holds anything (its menu's Empty), and emptying it (Windows asks).
+    function isRecycleBin(path: string) -> bool reads()
+    function recycleBinPinned(screen: string) -> bool reads()
+    function pinRecycleBin(screen: string)
+    function recycleBinFull() -> bool reads()
+    function emptyRecycleBin()
+
+    // ---- pinned groups ---------------------------------------------------
+    // Made and renamed through the name window (nameAsked below).
+    function newGroup(screen: string)
+    function renameGroup(group: PinRef)
+    function groupNames(screen: string) -> list<string> reads()
+    // An app pin into the `ordinal`-th of the bar's groups -- the one named
+    // `name`, as its menu listed them (groupNames).
+    function moveIntoGroup(app: PinRef, ordinal: int, name: string)
+    function ungroup(group: PinRef)
+    // An app pin dragged onto a group pin (both on the same bar).
+    function dropIntoGroup(app: PinRef, group: PinRef)
+    // Files dropped from Explorer onto a group's pin: added to it as its apps.
+    function dropIntoGroupFiles(group: PinRef, files: string)
+    // An app of a group dragged to another place (`to`) in the group's popup.
+    function moveInGroup(group: PinRef, app: ChildRef, to: int)
+    function takeOutOfGroup(group: PinRef, app: ChildRef)
+    function removeFromGroup(group: PinRef, app: ChildRef)
+    function setGroupCover(group: PinRef, app: ChildRef)
+    function askGroupIcon(group: PinRef)
+    function resetGroupIcon(group: PinRef)
+
+    // ---- the dialogs src/pins.cpp opens ----------------------------------
+    //
+    // Each ask carries a ticket; the answer passes it back, and src/pins.cpp
+    // drops an answer (or a worker's late result) whose ticket is not the
+    // ask's open now.
+
+    // The name window (ui/nameask.dil): a new pinned group, a group renamed.
+    signal nameAsked(ticket: int, heading: string, initial: string)
+    function nameAnswered(ticket: int, text: string)
+
+    // A pinned app's Options window (ui/pinoptions.dil), opened for a pinned
+    // path (a bar pin, an app of a group). savedDir: the "Open in" folder
+    // saved ("" none); savedPlace: its "Window" layout saved, the
+    // drop-down's index (src/pins.cpp kPlaces); defaultDir: where it starts
+    // without one (its program's folder, a shortcut's Start in), the field's
+    // placeholder; canOpenIn false for what starts in no folder (a packaged app).
+    function askOptions(path: string)
+    signal optionsAsked(ticket: int, heading: string, savedDir: string, savedPlace: int, defaultDir: string, canOpenIn: bool)
+    // ...defaultDir and canOpenIn as a worker learned them from the disk, after
+    // the ask (a shortcut's Start in).
+    signal optionsFolderLearned(ticket: int, defaultDir: string, canOpenIn: bool)
+    // ...its Browse: Windows' folder picker, and the folder picked.
+    function browseOpenIn(ticket: int, start: string)
+    signal openInBrowsed(ticket: int, dir: string)
+    // OK (ok) or Cancel.
+    function optionsAnswered(ticket: int, ok: bool, dir: string, place: int)
+
+    // A pinned group's Options window (ui/groupoptions.dil): its options as saved.
+    function groupOptions(group: PinRef)
+    signal groupOptionsAsked(ticket: int, heading: string, savedIconsOnly: bool, savedColumns: int)
+    function groupOptionsAnswered(ticket: int, ok: bool, iconsOnly: bool, columns: int)
+}

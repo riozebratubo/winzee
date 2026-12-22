@@ -1,0 +1,296 @@
+// Winzee Setup: whether Winzee is installed, which version and where, and the
+// buttons for what can be done from here -- install; upgrade or uninstall an
+// older one; reinstall or uninstall this one; uninstall a newer one. The work
+// is src/installer.cpp's; its steps are listed underneath as they are done.
+
+import "globals.dil"
+
+Setup : Item {
+    id: app
+
+    Component.onCompleted: { Theme.dark = Screen.darkMode }
+
+    // A height of its own: DIL sizes the window to it (a root's written size,
+    // dil_app_win32.cpp fit_to_root). The width stays the user's.
+    height: app.wantedHeight
+
+    // What is there, in a sentence.
+    function heading() -> string {
+        if SetupState.busy {
+            return SetupState.task + "..."
+        }
+        if SetupState.relation == 1 {
+            return dTr("Winzee %1 is installed. This is version %2.").arg(SetupState.installedVersion).arg(SetupState.thisVersion)
+        }
+        if SetupState.relation == 2 {
+            return dTr("Winzee %1 is installed.").arg(SetupState.installedVersion)
+        }
+        if SetupState.relation == 3 {
+            return dTr("A newer Winzee, %1, is installed.").arg(SetupState.installedVersion)
+        }
+        return dTr("Winzee is not installed.")
+    }
+
+    // Anything else worth knowing before a button is pressed.
+    function note() -> string {
+        if SetupState.otherRegistration != "" {
+            return dTr("Explorer loads Winzee from %1 (not an installed copy). Installing replaces that; uninstalling removes it.").arg(SetupState.otherRegistration)
+        }
+        if SetupState.relation == 3 {
+            return dTr("This installer carries version %1, older than the one installed: it can only uninstall it.").arg(SetupState.thisVersion)
+        }
+        if SetupState.fromInstallDir {
+            return dTr("This is the installed copy of Winzee Setup: it can uninstall Winzee. Run a newer Setup to upgrade.")
+        }
+        if SetupState.packError != "" {
+            return dTr("The files packed in this installer can't be read (%1): it can't install.").arg(SetupState.packError)
+        }
+        if SetupState.missing != "" && SetupState.packed {
+            return dTr("This installer's packed files are not all there (missing: %1): it can't install.").arg(SetupState.missing)
+        }
+        if SetupState.missing != "" {
+            return dTr("Winzee's files are not all in this folder (missing: %1): it can't install from here.").arg(SetupState.missing)
+        }
+        return ""
+    }
+
+    readonly property bool showInstall:   SetupState.canInstall && SetupState.relation == 0
+    readonly property bool showUpgrade:   SetupState.canInstall && SetupState.relation == 1
+    readonly property bool showReinstall: SetupState.canInstall && SetupState.relation == 2
+    readonly property bool showUninstall: SetupState.relation != 0 || SetupState.otherRegistration != ""
+
+    // The log follows its last line.
+    property int logLines: SetupState.log.length
+    onLogLinesChanged: { logView.positionViewAtEnd() }
+
+    // The window as tall as what it shows, no taller: the facts and buttons,
+    // the log under them once it has lines, and room for an open dialog.
+    readonly property int logHeight: 200
+    readonly property int wantedHeight: Math.max(
+        top.y + top.height + (SetupState.log.length > 0 ? 14 + app.logHeight : 0) + 20,
+        uninstallAsk.visible ? uninstallAsk.height + 40 : 0,
+        packedList.visible ? packedList.height + 40 : 0)
+
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.pageColor
+    }
+
+    Column {
+        id: top
+        x: 24
+        y: 20
+        width: app.width - 48
+        spacing: 10
+
+        Text {
+            text: "Winzee"
+            font.pixelSize: 26
+            font.weight: Font.DemiBold
+            color: Theme.textPrimary
+        }
+        Row {
+            spacing: 10
+            BusyIndicator {
+                visible: SetupState.busy
+                running: SetupState.busy
+                width: 20
+                height: 20
+            }
+            Text {
+                width: top.width - (SetupState.busy ? 30 : 0)
+                wrapMode: Text.WordWrap
+                text: app.heading()
+                font.pixelSize: 16
+                color: Theme.textPrimary
+            }
+        }
+
+        // The facts, two columns.
+        Grid {
+            columns: 2
+            columnSpacing: 16
+            rowSpacing: 4
+
+            Text { text: dTr("This installer"); color: Theme.textSecondary }
+            Text { text: SetupState.thisVersion; color: Theme.textPrimary }
+
+            Text { text: dTr("Installed"); color: Theme.textSecondary }
+            Text {
+                text: SetupState.installedVersion != "" ? SetupState.installedVersion : dTr("no")
+                color: Theme.textPrimary
+            }
+
+            Text {
+                text: SetupState.installedVersion != "" ? dTr("Installed in") : dTr("Installs to")
+                color: Theme.textSecondary
+            }
+            Text {
+                width: top.width - 140
+                wrapMode: Text.WrapAnywhere
+                text: SetupState.installDir
+                color: Theme.textPrimary
+            }
+
+            // Where an install takes the files from.
+            Text { visible: !SetupState.fromInstallDir; text: dTr("Files"); color: Theme.textSecondary }
+            Text {
+                visible: !SetupState.fromInstallDir
+                text: SetupState.packed ? dTr("packed in this installer") : dTr("beside this installer")
+                color: Theme.textPrimary
+            }
+        }
+
+        Text {
+            visible: app.note() != ""
+            width: top.width
+            wrapMode: Text.WordWrap
+            text: app.note()
+            color: Theme.textSecondary
+        }
+
+        CheckBox {
+            id: removeData
+            visible: app.showUninstall
+            enabled: !SetupState.busy
+            text: dTr("When uninstalling, also remove my settings, pinned apps and logs")
+        }
+
+        Row {
+            spacing: 10
+            Button {
+                visible: app.showInstall
+                enabled: !SetupState.busy
+                highlighted: true
+                text: dTr("Install")
+                onClicked: { SetupOps.install() }
+            }
+            Button {
+                visible: app.showUpgrade
+                enabled: !SetupState.busy
+                highlighted: true
+                text: dTr("Upgrade to %1").arg(SetupState.thisVersion)
+                onClicked: { SetupOps.install() }
+            }
+            Button {
+                visible: app.showReinstall
+                enabled: !SetupState.busy
+                text: dTr("Reinstall")
+                onClicked: { SetupOps.install() }
+            }
+            Button {
+                visible: app.showUninstall
+                enabled: !SetupState.busy
+                text: dTr("Uninstall...")
+                onClicked: { uninstallAsk.open() }
+            }
+            Button {
+                visible: SetupState.packed
+                text: dTr("Packed files...")
+                onClicked: { packedList.open() }
+            }
+            Button {
+                visible: SetupState.installedVersion != ""
+                enabled: !SetupState.busy
+                text: dTr("Open folder")
+                onClicked: { SetupOps.openFolder() }
+            }
+            Button {
+                enabled: !SetupState.busy
+                text: dTr("Close")
+                onClicked: { SetupOps.close() }
+            }
+        }
+
+        Text {
+            visible: SetupState.result != ""
+            width: top.width
+            wrapMode: Text.WordWrap
+            text: SetupState.result
+            font.weight: Font.DemiBold
+            color: SetupState.failed ? Theme.error : Theme.textPrimary
+        }
+        Text {
+            visible: SetupState.rebootNeeded && !SetupState.busy
+            width: top.width
+            wrapMode: Text.WordWrap
+            text: dTr("Some files were in use: Windows removes them the next time it restarts.")
+            color: Theme.textSecondary
+        }
+    }
+
+    // The steps, as they are done.
+    Rectangle {
+        x: 24
+        y: top.y + top.height + 14
+        width: app.width - 48
+        height: app.logHeight
+        visible: SetupState.log.length > 0
+        color: Theme.subtleFillSecondary
+        radius: 4
+
+        ListView {
+            id: logView
+            x: 10
+            y: 8
+            width: parent.width - 20
+            height: parent.height - 16
+            clip: true
+            model: SetupState.log
+            ScrollBar.vertical: ScrollBar {}
+            delegate: Text {
+                width: logView.width - 12
+                wrapMode: Text.WordWrap
+                text: modelData
+                font.pixelSize: 12
+                color: Theme.textSecondary
+            }
+        }
+    }
+
+    Dialog {
+        id: uninstallAsk
+        title: dTr("Uninstall Winzee?")
+        modal: true
+        standardButtons: Dialog.Yes | Dialog.No
+        anchors.centerIn: parent
+        Text {
+            width: 360
+            wrapMode: Text.WordWrap
+            text: removeData.checked
+                ? dTr("Winzee is removed from Explorer and its files deleted, with your settings and pinned apps. Explorer restarts, and Windows' taskbar comes back.")
+                : dTr("Winzee is removed from Explorer and its files deleted; your settings stay. Explorer restarts, and Windows' taskbar comes back.")
+            color: Theme.textPrimary
+        }
+        onAccepted: { SetupOps.uninstall(removeData.checked) }
+    }
+
+    // What this installer carries (package\pack_setup.py packed it in).
+    Dialog {
+        id: packedList
+        title: dTr("Packed in this installer")
+        modal: true
+        standardButtons: Dialog.Close
+        anchors.centerIn: parent
+        Column {
+            width: 400
+            spacing: 6
+            Text {
+                visible: SetupState.packError != ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: dTr("The pack can't be read: %1").arg(SetupState.packError)
+                color: Theme.error
+            }
+            Repeater {
+                model: SetupState.packedFiles
+                delegate: Text {
+                    width: 400
+                    wrapMode: Text.WordWrap
+                    text: modelData
+                    color: Theme.textPrimary
+                }
+            }
+        }
+    }
+}

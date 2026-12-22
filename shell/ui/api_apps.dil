@@ -1,0 +1,70 @@
+// The apps menu (src/apps.cpp): its state, its rows, and what it asks.
+
+// The apps menu's own picks (src/apps.cpp action()): the sidebar's, the
+// power menu's, the bar menu's Run and Task Manager, the classic layout's
+// places.
+enum AppsAction
+{
+    Explorer = 0, WindowsSettings = 1,
+    Lock = 10, SignOut = 11, Sleep = 12, Restart = 13, ShutDown = 14,
+    UpdateAndShutDown = 15, UpdateAndRestart = 16,
+    Run = 20, TaskManager = 21,
+    Documents = 30, Pictures = 31, Music = 32, Downloads = 33,
+    RecentItems = 34, ThisPC = 35, ControlPanel = 36
+}
+
+// A row of the apps menu.
+struct AppRow
+{
+    key: string        // "a:<path>" an app, "p:<path>" a pin, "f:<folder>" a folder
+    name: string
+    icon: string
+    folder: bool
+    expanded: bool     // a folder that is open
+    depth: int         // how deep in the tree
+    path: string
+    pinned: bool       // one of the pins at the top
+    lastPinned: bool   // the last of them: the line between pins and the rest goes under it
+}
+
+global AppsMenu controller
+{
+    // Open, on which bar's monitor (Screen.name), and what is typed in its search.
+    readonly property bool   open: false
+    readonly property string screen: ""
+    readonly property string query: ""
+
+    function toggle(screen: string)
+    function close()
+    function search(text: string)
+    function activate(key: string)
+    function firstKey() -> string reads()
+    // The pins at the top of the menu.
+    function pin(key: string)
+    function unpin(key: string)
+    function isPinned(key: string) -> bool reads()
+    // A task button's window's app pinned to (or off) the apps menu of the bar's monitor.
+    function pinWindow(screen: string, key: string)
+    function windowPinned(screen: string, key: string) -> bool reads()
+    function unpinWindow(screen: string, key: string)
+    // A row's app pinned to (or off) the taskbar of the menu's monitor.
+    function canPinToBar(key: string) -> bool reads()
+    function barPinned(key: string) -> bool reads()
+    function pinToBar(key: string)
+    function unpinFromBar(key: string)
+    // The rest of a row's own menu (src/apps.h), each with whether the row
+    // has it: started elevated; its folder opened with it selected; its app
+    // uninstalled (a packaged app's own, else Windows' list of installed
+    // apps); the shell's own menu for it. The apps menu closes as one runs.
+    function canRunAsAdmin(key: string) -> bool reads()
+    function runAsAdmin(key: string)
+    function hasFileLocation(key: string) -> bool reads()
+    function openFileLocation(key: string)
+    function canUninstall(key: string) -> bool reads()
+    function uninstall(key: string)
+    function hasMoreOptions(key: string) -> bool reads()
+    function moreOptions(key: string)
+    function action(what: AppsAction)
+    // Windows Update has updates waiting for a restart.
+    function updatesPending() -> bool reads()
+}

@@ -1,0 +1,272 @@
+// One notification-area icon (src/tray.cpp): its picture, its tooltip, its
+// clicks handed to the app; dragged, it tells its holder where (the bar
+// reorders it, or puts it in the overflow; the overflow gives it back); and
+// its place in the bar window, told to src/tray.cpp so winzee.dll can answer
+// an app asking where its icon is (Shell_NotifyIconGetRect).
+
+import "globals.dil"
+import "api_clock.dil"
+import "api_tray.dil"
+
+TrayButton : Rectangle {
+    id: btn
+
+    required property string key
+    required property string tip
+    required property string icon
+    // Drawn from Segoe Fluent Icons' glyphs instead of `icon` (Windows' own
+    // network icon, src/network.h): background (faint), middle, foreground.
+    required property string glyph
+    required property string glyphMiddle
+    required property string glyphBack
+    // 0 an app's icon, 1 the network's, 2 the volume's, 3 the battery's
+    // (globals.dil TrayRow.kind).
+    required property TrayKind kind
+    // A glyph icon's state, a dot in its corner (Windows Security's shield,
+    // "updates waiting"): none, good, warning, alert.
+    required property TrayBadge badge
+    readonly property bool   isNetwork: btn.kind == TrayKind.NetworkIcon
+    readonly property bool   drawn: btn.glyph != "" || btn.glyphBack != ""
+    readonly property real   glyphPx: Math.round(Cfg.trayIconSize.value * 0.75)
+    // The bar it is on (Screen.name).
+    property string screen: ""
+    property real   cornerR: 0   // the bar's corner radius, for the hover
+    // Its bar's clock tick (bar.dil `tick`): its place is looked at again each
+    // time. A row anchored to its neighbours moves without telling anyone (a
+    // binding on its x went stale: places ~110 px off), so it is
+    // asked.
+    property int    tick: 0
+    // In the overflow's grid, not on the bar: no place to tell.
+    property bool   inOverflow: false
+    // The keyboard is on it (Win+B, bar.dil trayKeyAt): outlined.
+    property bool   keyed: false
+
+    // A drag (left button, past 6 px): where the pointer is, in the holder's
+    // coordinates (the row or the grid this sits in); then where it was let go.
+    signal dragMoved(real x, real y)
+    signal dropped(real x, real y)
+    signal dragCanceled()
+    // A click handed to the app (the overflow closes on it).
+    signal used()
+    property bool moved: false
+    property real pressX: 0
+    property real pressY: 0
+    property bool leftPress: false
+    property bool dropDone: false   // this press ended in a drop: no click for it
+
+    width: Cfg.trayIconSize.value + 2 * Cfg.trayIconPadding.value + 4
+    color: area.containsMouse && !btn.moved ? Look.buttonHover : "transparent"
+    radius: btn.cornerR
+    opacity: btn.moved ? 0.5 : 1.0
+    border.width: btn.keyed ? 2 : 0
+    border.color: Look.accent
+
+    // The menu key on the network icon (src/tray.cpp key_menu): its own menu,
+    // the bar's, as a right click opens it.
+    Connections {
+        target: Tray
+        onNetworkMenuAsked: {
+            if (!btn.isNetwork || btn.inOverflow != behind || monitor != btn.screen) { return }
+            Clock.dismissWindowsFlyout()
+            if (Cfg.vertical) { networkMenu.popup(0, 0) } else { networkMenu.open() }
+        }
+    }
+
+    // Where it is in the bar window (dp), as drawn: src/tray.cpp drops a
+    // report that changed nothing. In pixels at DIL's own ratio for this
+    // window, not the monitor's DPI (at 125 % the bar drew at ~1.19).
+    function tellPlace() {
+        if (btn.inOverflow) { return }
+        let at = area.mapToGlobal(0, 0)   // the MouseArea fills it: the same point
+        // Where it is with the bar in sight (bar.dil slideX, slideY taken off).
+        Tray.placed(btn.key, btn.screen, at.x - btn.slideX, at.y - btn.slideY, btn.width, btn.height,
+                    Screen.devicePixelRatio)
+    }
+    // How far the bar's content is drawn from its place in the window now (an
+    // auto-hide bar going or coming): read as a place is told.
+    property real slideX: 0
+    property real slideY: 0
+    // Where its row is on the bar (bar.dil's trayRow, as a task button's
+    // `rowAt`): an icon that comes or goes, or the language's text changing
+    // width, moves the whole row without moving any button within it -- and
+    // an icon dragged to another slot moves the others within it. Told as
+    // either happens: the old place was the one answered (an app asking
+    // where its icon is, a key's menu) until the clock's next tick, up to a
+    // minute. The tick still tells, for whatever moves it without a word.
+    property real rowX: 0
+    property real rowY: 0
+    onRowXChanged: { btn.tellPlace() }
+    onRowYChanged: { btn.tellPlace() }
+    onXChanged: { btn.tellPlace() }
+    onYChanged: { btn.tellPlace() }
+    onTickChanged: { btn.tellPlace() }
+    onWidthChanged: { btn.tellPlace() }
+    onHeightChanged: { btn.tellPlace() }
+
+    Image {
+        visible: !btn.drawn
+        anchors.centerIn: parent
+        width: Cfg.trayIconSize.value
+        height: Cfg.trayIconSize.value
+        source: btn.icon
+        smooth: true
+        // Off the frame thread: an app that has sent no icon yet shows its
+        // program's (image://wzfile), which waits on the shell's one-at-a-time
+        // icon lock -- the bars froze 1.2 s behind it at a start.
+        asynchronous: true
+    }
+    // The glyphs stacked in one place, as Windows' taskbar draws its network
+    // icon: Wi-Fi's full bars faint behind the signal it has.
+    Text {
+        visible: btn.glyphBack != ""
+        anchors.centerIn: parent
+        text: btn.glyphBack
+        font.family: "SegoeIcons"
+        font.pixelSize: btn.glyphPx
+        color: Look.text
+        opacity: 0.35
+    }
+    Text {
+        visible: btn.glyphMiddle != ""
+        anchors.centerIn: parent
+        text: btn.glyphMiddle
+        font.family: "SegoeIcons"
+        font.pixelSize: btn.glyphPx
+        color: Look.text
+    }
+    Text {
+        visible: btn.glyph != ""
+        anchors.centerIn: parent
+        text: btn.glyph
+        font.family: "SegoeIcons"
+        font.pixelSize: btn.glyphPx
+        color: Look.text
+    }
+    // Its state's dot, at the glyph's bottom right, ringed in the bar's
+    // colour so it reads over the glyph: green, yellow or red, as a button's
+    // progress is coloured (Look.progressOk and its kin).
+    Rectangle {
+        id: badgeDot
+        visible: btn.badge != TrayBadge.NoBadge
+        readonly property real size: Math.max(6, Math.round(btn.glyphPx * 0.42))
+        width: badgeDot.size
+        height: badgeDot.size
+        radius: badgeDot.size / 2
+        x: Math.round((btn.width + btn.glyphPx) / 2 - badgeDot.size * 0.8)
+        y: Math.round((btn.height + btn.glyphPx) / 2 - badgeDot.size * 0.8)
+        color: btn.badge == TrayBadge.Good ? Look.progressOk
+             : btn.badge == TrayBadge.Warning ? Look.progressPaused : Look.progressError
+        border.width: 1
+        border.color: Look.barBg
+    }
+
+    // The network icon's right-click menu, as Windows' own: its settings,
+    // the adapters, the troubleshooter.
+    Menu {
+        id: networkMenu
+        anchorGap: Cfg.menuGap.value
+        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+        topMargin: 0
+        bottomMargin: 0
+        MenuItem {
+            text: dTr("Network and Internet settings")
+            onTriggered: { Tray.openNetwork(NetworkPage.InternetSettings) }
+        }
+        MenuItem {
+            text: dTr("Network connections")
+            onTriggered: { Tray.openNetwork(NetworkPage.Connections) }
+        }
+        MenuItem {
+            text: dTr("Diagnose network problems")
+            onTriggered: { Tray.openNetwork(NetworkPage.Troubleshooter) }
+        }
+    }
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Dil.LeftButton | Dil.RightButton | Dil.MiddleButton
+        // The overflow is a Menu, its grid in a scroll view: an up/down drag
+        // (out of it, back to the bar) was taken for a scroll and the press
+        // cancelled -- never dropped, the icon left half see-through
+        // (stackitem.dil, groupapp.dil: the same).
+        preventStealing: true
+        // Cancelled, here or on the bar (its window lost the focus mid-drag):
+        // the bar's insertion mark goes too.
+        onCanceled: {
+            let was = btn.moved
+            btn.moved = false
+            if (was) { btn.dragCanceled() }
+        }
+        ToolTip.text: btn.tip
+        ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && btn.tip != "" && !btn.moved
+        ToolTip.delay: Cfg.tooltipDelay.value
+        // Its app hears the pointer come and go (src/tray.cpp hover): a
+        // pop-up of its own, a tooltip it brings up to date.
+        onContainsMouseChanged: { if (btn.kind == TrayKind.AppIcon || btn.kind == TrayKind.VolumeIcon) { Tray.hover(btn.key, area.containsMouse) } }
+        // The wheel over Windows' volume icon turns the volume, a step a
+        // notch (src/tray.cpp wheel); over any other icon it does nothing.
+        // Small turns (a touchpad's) add up to a notch.
+        property real wheelTurn: 0
+        WheelHandler {
+            onWheel: {
+                area.wheelTurn = area.wheelTurn + deltaY
+                let notches = area.wheelTurn >= 0 ? Math.floor(area.wheelTurn) : Math.ceil(area.wheelTurn)
+                if notches != 0 {
+                    area.wheelTurn = area.wheelTurn - notches
+                    Tray.wheel(btn.key, notches)
+                }
+            }
+        }
+        onPressed: (mouse) => {
+            // The mouse takes over from the tray's keyboard (Win+B): its
+            // outline goes. The window in front before is not brought back:
+            // the click gives the foreground to the icon's app itself, and
+            // brought back first it flashed in front of the app's menu, which
+            // could then open without the foreground.
+            if (Tray.keyboardScreen != "") { Tray.keyboardDone(false) }
+            btn.moved = false
+            btn.dropDone = false
+            btn.pressX = mouse.x
+            btn.pressY = mouse.y
+            btn.leftPress = mouse.button == Dil.LeftButton
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed) {
+                if (btn.kind == TrayKind.AppIcon || btn.kind == TrayKind.VolumeIcon) { Tray.pointerMove(btn.key) }
+                return
+            }
+            if (!btn.leftPress) { return }
+            if (!btn.moved && Math.abs(mouse.x - btn.pressX) + Math.abs(mouse.y - btn.pressY) > 6) {
+                btn.moved = true
+            }
+            if (btn.moved) { btn.dragMoved(btn.x + mouse.x, btn.y + mouse.y) }
+        }
+        onReleased: (mouse) => {
+            if (btn.moved) {
+                btn.moved = false
+                btn.dropDone = true
+                btn.dropped(btn.x + mouse.x, btn.y + mouse.y)
+            }
+        }
+        onClicked: (mouse) => {
+            if (btn.moved || btn.dropDone) { return }
+            if (btn.isNetwork && mouse.button == Dil.RightButton) {
+                // Windows' Wi-Fi list (or any flyout of Windows') closed
+                // first: it sits above every window, the menu under it.
+                Clock.dismissWindowsFlyout()
+                if (Cfg.vertical) { networkMenu.popup(0, 0) } else { networkMenu.open() }
+                return
+            }
+            Tray.click(btn.key,
+                         mouse.button == Dil.RightButton ? ClickButton.RightClick
+                             : mouse.button == Dil.MiddleButton ? ClickButton.MiddleClick : ClickButton.LeftClick,
+                         false)
+            btn.used()
+        }
+        onDoubleClicked: (mouse) => {
+            if (mouse.button == Dil.LeftButton) { Tray.click(btn.key, ClickButton.LeftClick, true) }
+        }
+    }
+}

@@ -1,0 +1,11 @@
+{
+  "dil": "local",
+  "platforms": ["windows"],
+  "name": "Winzee Setup",
+  "id": "winzee_setup",
+  "description": "Winzee Setup",
+  "single_instance": true,
+  "elevated": true,
+  "min_size": [480, 160],
+  "default_size": [600, 360]
+}

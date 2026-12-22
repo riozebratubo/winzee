@@ -1,0 +1,41 @@
+// Jump lists in the task buttons' and the pinned apps' menus (src/jumps.cpp):
+// the app's tasks, pinned and recent items.
+
+// One row of a jump list menu: an item, or a later section's heading (shown
+// bold and disabled, a line above it; its text is `name`). An item carries
+// all that opening it takes, so Jumps.open() needs nothing kept from the read.
+struct JumpRow
+{
+    name: string
+    isHeading: bool
+    path: string
+    arguments: string
+    workingDir: string
+    // A packaged app's task: the app activated by this AppUserModelID, with
+    // `arguments` ("" for every other item).
+    appId: string
+    folder: bool      // opened as a pinned folder is (a new Explorer window on the bar's monitor)
+    showCmd: int      // SW_*
+    runAs: bool       // the link's "Run as administrator": started elevated
+}
+
+// A window's or a pinned app's jump list, read as its menu opens. `heading`:
+// the menu's first heading, its first section's ("Tasks", "Recent", ...).
+// No rows: it has none.
+struct JumpList
+{
+    heading: string
+    rows: list<JumpRow>
+}
+
+global Jumps controller
+{
+    // A task button's window's (its key) or a pinned app's (its path).
+    function forWindow(key: string) -> JumpList reads()
+    function forPath(path: string) -> JumpList reads()
+    // A row picked, from the bar on `screen` (its Screen.name: a folder opens
+    // on its monitor). A heading: nothing.
+    function open(row: JumpRow, screen: string)
+    // A pin hovered: its jump list read ahead (a window's: Tasks.hover).
+    function prefetchPath(path: string)
+}

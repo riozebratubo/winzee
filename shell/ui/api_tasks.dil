@@ -1,0 +1,148 @@
+// Task buttons: the windows on the bars (src/tasks.cpp), and their previews
+// (src/thumbs.cpp).
+
+// A window's progress on its button, as the app set it (ITaskbarList3's
+// TBPF_* values).
+enum Progress { NoProgress = 0, Indeterminate = 1, Normal = 2, Error = 4, Paused = 8 }
+
+// A task button: one window.
+struct TaskRow
+{
+    key: string          // the window, for Tasks.activate() and the rest
+    title: string
+    icon: string         // image://wzwin/<hwnd>/<gen>
+    active: bool         // the window in front
+    minimized: bool
+    progressState: Progress   // what the app said (ITaskbarList3)
+    progress: real       // 0..1
+    overlay: string      // its overlay icon, image://wzoverlay/<hwnd>/<gen>; "" none
+    chosen: bool         // the button Win+T is on
+    flashing: bool       // asking for attention (FlashWindowEx); a stack's button: any of its windows
+    // A stack of task buttons (stackTaskButtons): the stack's id (0: none)
+    // and how many windows it holds. On the bar only its first window has a
+    // row; the others are in its column (wz::tasks::stack_rows).
+    stack: int
+    stackCount: int
+}
+
+// Buttons that came onto a bar that already had its buttons (a window
+// opened, moved there, a stack broken), growing in from nothing
+// (animateButtonOpenClose) while the buttons after them move aside by as
+// much. The ones that came together are a batch: one growing for them all,
+// on the bar's clock (bar.dil arriveShare), started by Tasks.buttonsCame; a
+// new batch takes the old one's place. `at`: the new button's place in the
+// row. Let go when the bar says its growing is done (Tasks.arrivalsDone).
+struct TaskArrival
+{
+    at: int
+}
+
+// A button that left a bar (its window closed, moved away, went into a
+// stack), drawn shrinking away where it was (animateButtonOpenClose) while
+// the others close up. The ghosts that left together are a batch: one
+// shrinking for them all, on the bar's clock (bar.dil ghostShare), started
+// by Tasks.ghostsCame; a new batch takes the old one's place. Gone when the
+// bar says its shrinking is done (Tasks.ghostsGone).
+// `at`: the place in the new row of the first button that was after it --
+// the one past the last that was before it, when none was after (0, none
+// before either). Buttons at `at` or later were after it; a button new in the
+// same refresh may land on either side. `rank`: how many of its batch are
+// before it.
+struct TaskGhost
+{
+    ghostId: int
+    title: string
+    icon: string
+    active: bool
+    at: int
+    rank: int
+}
+
+// Which of a bar's menus a keyboard ask opens (Tasks.menuAsked).
+enum MenuKind
+{
+    WindowMenu,    // a task button's window menu (Win+Alt+digit): `taskKey` is the button's
+    StackColumn,   // a stack button's column (Win+digit), as its click opens it: `taskKey` is the button's
+    PinMenu,       // a pin's menu: `pinAt` is its place in the bar's saved list (PinRow.at)
+    GroupApps      // a pinned group's popup of its apps (Win+digit): `pinAt` as PinMenu's
+}
+
+global Tasks controller
+{
+    // A bar's menu asked for from the keyboard (Win+Alt+digit, a group pin's
+    // Win+digit; src/tasks.cpp win_key): the bar on `monitor` (its
+    // Screen.name) opens it. (Not `screen`, `key`, `at`: a Window's and the
+    // rows' own names, which a handler would read instead.)
+    signal menuAsked(monitor: string, kind: MenuKind, taskKey: string, pinAt: int)
+    // A batch of buttons left the bar on `monitor` (TaskGhost): said as the
+    // ghosts are in its model and before the rows go, so the bar starts their
+    // shrinking in the same frame the buttons after them move up.
+    signal ghostsCame(monitor: string)
+    // A batch of buttons came onto the bar on `monitor` (TaskArrival): said
+    // before the rows come, so the bar starts their growing in the same frame
+    // the buttons after them move.
+    signal buttonsCame(monitor: string)
+
+    // The bar (its Screen.name) a window's preview is up for, "" none
+    // (src/thumbs.cpp): an auto-hide bar stays in sight meanwhile.
+    readonly property string previewScreen: ""
+
+    // A button clicked: its window in front, or minimized when it is in front already.
+    function activate(key: string)
+    function activateButton(key: string)
+    // Another instance of the window's app, on `screen`'s monitor:
+    // Shift+click (shiftClickNewInstance), the window menu's "New window".
+    function launchNew(key: string, screen: string)
+    // Whether Shift is held now (a click's: it is still down as the click
+    // comes). A MouseArea handler's `mouse.modifiers` is not filled by dilc
+    // (only x, y, button and accepted are), so it is asked here.
+    function shiftHeld() -> bool reads()
+    // A file drag resting on a button: its window forward (never minimized),
+    // after Windows' own hover time (SPI_GETMOUSEHOVERTIME, ms).
+    function bringForward(key: string)
+    function mouseHoverTime() -> int reads()
+    function close(key: string)
+    function minimize(key: string)
+    // Whether the window is minimized now (a window menu's Minimize).
+    function isMinimized(key: string) -> bool reads()
+    // The window a bar button brings forward: a stack button's, the one it is
+    // named after; else the button's own (src/tasks.cpp front_key_of).
+    function frontKey(key: string) -> string reads()
+    function isPrimaryScreen(screen: string) -> bool reads()
+    function pointerOnOwnPopup() -> bool reads()
+
+    // A task button dragged onto another's place (reorderTaskButtons).
+    function move(from: string, to: string)
+    // Stacks (stackTaskButtons).
+    function stackOnto(from: string, onto: string)
+    function stackMove(key: string, to: int)
+    function stackDrop(key: string, screen: string)
+    function breakStack(key: string)
+    function stackPop(key: string, first: bool)
+    function stackOpenAll(key: string)
+    function stackHideAll(key: string)
+    function stackCloseAll(key: string)
+
+    // Where the bar shows a button (dp within the bar window), for
+    // HSHELL_GETMINRECT: a window minimizes into its button.
+    function placed(key: string, screen: string, x: real, y: real, w: real, h: real, ratio: real)
+    // The bar's closing buttons' shrinking done (TaskGhost): its ghosts out.
+    function ghostsGone(screen: string)
+    // The bar's new buttons' growing done (TaskArrival): its arrivals out.
+    function arrivalsDone(screen: string)
+    // How many buttons fit on the bar at their narrowest (0: the bar is not
+    // up), as it changes: combineTaskButtons, "when the bar is full".
+    function barFits(screen: string, fits: int)
+
+    // A button hovered: its preview (src/thumbs.cpp), and its jump list read
+    // ahead (src/jumps.h); then left, and the preview put away.
+    function hover(key: string, screen: string)
+    function unhover(key: string)
+    function hideThumbnail()
+
+    // End task (src/tasks.h), read as the window's menu opens: the process
+    // "Force close" would end ("" not offered), handed back when it is
+    // picked -- ended only if it is still that process.
+    function endTaskTarget(key: string) -> string
+    function endTask(target: string)
+}

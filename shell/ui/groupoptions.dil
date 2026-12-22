@@ -1,0 +1,136 @@
+// A pinned group's Options window (its menu's "Options...", src/pins.cpp
+// ask_group_options): shown each time Pins.groupOptionsAsked says so,
+// titled with the group's name. "Show icons only": the group's popup shows
+// its apps as a grid of icons, without their names, spaced as the bar's
+// pinned apps; "Columns": how many icons across. OK or Enter saves through
+// Pins.groupOptionsAnswered; Cancel, Escape or closing the window drops it.
+
+import "globals.dil"
+import "api_pins.dil"
+import "api_host.dil"
+
+GroupOptionsWindow : Window {
+    id: opts
+
+    title: opts.askTitle
+    width: 420
+    height: 220
+    minimumWidth: 340
+    // Tall enough for its texts at the text size set (fit()).
+    minimumHeight: fields.y + fields.height + 20 + buttons.height + 14
+    color: Theme.pageColor
+
+    property bool answered: false
+
+    // The ask open now (Pins.groupOptionsAsked): its ticket, passed back with
+    // the answer, and its title. The saved options are written to the
+    // controls by begin().
+    property int    askTicket: 0
+    property string askTitle: ""
+    Connections {
+        target: Pins
+        onGroupOptionsAsked: { opts.begin(ticket, heading, savedIconsOnly, savedColumns) }
+    }
+
+    // Shown: the saved options filled in, the keyboard on the switch.
+    function begin(ticket: int, heading: string, savedIconsOnly: bool, savedColumns: int) {
+        opts.answered = false
+        opts.askTicket = ticket
+        opts.askTitle = heading
+        Host.darkTitles(Look.dark)
+        opts.show()
+        opts.raise()
+        opts.requestActivate()
+        iconsOnly.checked = savedIconsOnly
+        cols.value = savedColumns
+        opts.fit()
+        iconsOnly.forceActiveFocus()
+    }
+    // Tall enough for its texts at the text size set, as the app Options
+    // window (pinoptions.dil fit()): minimumHeight follows the fields, the
+    // height grows to it only as it is shown.
+    function fit() {
+        if (opts.height < opts.minimumHeight) { opts.height = opts.minimumHeight }
+    }
+    function finish(ok: bool) {
+        opts.answered = true
+        Pins.groupOptionsAnswered(opts.askTicket, ok, iconsOnly.checked, cols.value)
+        opts.hide()
+    }
+    onClosing: (close) => {
+        if (!opts.answered) {
+            opts.answered = true
+            Pins.groupOptionsAnswered(opts.askTicket, false, false, 0)
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        Keys.onEscapePressed: { opts.finish(false) }
+        Keys.onReturnPressed: { opts.finish(true) }
+        Keys.onEnterPressed: { opts.finish(true) }
+
+        Column {
+            id: fields
+            x: 18
+            y: 16
+            width: opts.width - 36
+            spacing: 8
+
+            CheckBox {
+                id: iconsOnly
+                text: dTr("Show icons only")
+                font.pixelSize: Cfg.fontPx
+            }
+            Text {
+                width: fields.width
+                wrapMode: Text.WordWrap
+                text: dTr("The group's apps as a grid of icons, without their names. Rest the mouse on one for its name.")
+                font.pixelSize: Cfg.fontPx - 1
+                color: Theme.textSecondary
+            }
+
+            Item { width: 1; height: 6 }
+
+            Row {
+                spacing: 12
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: dTr("Columns:")
+                    font.pixelSize: Cfg.fontPx
+                    color: iconsOnly.checked ? Theme.textPrimary : Theme.disabledText
+                }
+                SpinBox {
+                    id: cols
+                    enabled: iconsOnly.checked
+                    width: 150
+                    from: 1
+                    to: 12
+                    editable: true
+                    value: 4
+                }
+            }
+        }
+
+        Row {
+            id: buttons
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            spacing: 10
+            Button {
+                text: dTr("OK")
+                onClicked: { opts.finish(true) }
+            }
+            Button {
+                text: dTr("Cancel")
+                onClicked: { opts.finish(false) }
+                // With the keyboard on it, Enter is Cancel: passed on, it
+                // was the window's own Enter, which saves.
+                Keys.onReturnPressed: { opts.finish(false) }
+                Keys.onEnterPressed: { opts.finish(false) }
+            }
+        }
+    }
+}

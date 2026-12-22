@@ -1,0 +1,773 @@
+// The apps menu (src/apps.h): winzoo's AppMenuWindow, list layout. A sidebar
+// (Explorer, Settings, Power) at the left, the search box over the list.
+// A frameless tool window that takes the keyboard -- unlike the bar -- placed
+// over the bar by src/apps.cpp, and closed when it leaves the front.
+
+native {
+#include "src/apps.h"
+}
+
+import "globals.dil"
+import "searchclear.dil"
+import "api_host.dil"
+import "api_apps.dil"
+
+AppsMenuWindow : Window {
+    id: menu
+
+    property model<AppRow> rows bind "wz::apps::rows()"
+
+    // The rest of a row's own menu, as read when it opened (readRowMenu, by
+    // the list's rows and the grid's tiles): which of Run as administrator,
+    // Open file location, Uninstall and More options the row has.
+    property bool rowCanAdmin: false
+    property bool rowHasLocation: false
+    property bool rowCanUninstall: false
+    property bool rowHasMore: false
+    function readRowMenu(key: string) {
+        menu.rowCanAdmin = AppsMenu.canRunAsAdmin(key)
+        menu.rowHasLocation = AppsMenu.hasFileLocation(key)
+        menu.rowCanUninstall = AppsMenu.canUninstall(key)
+        menu.rowHasMore = AppsMenu.hasMoreOptions(key)
+    }
+
+    title: "winzee apps"
+    flags: Dil.Tool | Dil.FramelessWindowHint | Dil.WindowStaysOnTopHint
+    color: Look.menuBg
+
+    // The classic layouts (2, 3): Windows 7's two columns -- the apps at the
+    // left with the search under them, places and Shut down at the right; no
+    // sidebar.
+    readonly property bool isClassic: (Cfg.appMenuLayout == AppMenuLayout.Classic || Cfg.appMenuLayout == AppMenuLayout.ClassicRounded)
+    // Updates of Windows waiting for a restart, as a power menu last opened
+    // read them (AppsMenu.updatesPending): it then offers to install them.
+    property bool updatesPending: false
+    readonly property real panelW: menu.isClassic ? Cfg.appMenuClassicPanelWidth.value : 0
+    property real sideW: Cfg.appMenuSidebarEnabled && !menu.isClassic ? Cfg.appMenuSidebarWidth.value : 0
+    property real searchH: Cfg.appMenuSearchEnabled ? 40 : 0
+    // The classic right column's places: their names, the action each runs
+    // (src/apps.cpp action()), and whether the settings show it.
+    readonly property list<string> placeNames: [dTr("Documents"), dTr("Pictures"), dTr("Music"), dTr("Downloads"),
+                                               dTr("Recent items"), dTr("This PC"), dTr("Control Panel"),
+                                               dTr("Settings"), dTr("Run...")]
+    readonly property list<AppsAction> placeActions: [AppsAction.Documents, AppsAction.Pictures, AppsAction.Music,
+        AppsAction.Downloads, AppsAction.RecentItems, AppsAction.ThisPC, AppsAction.ControlPanel,
+        AppsAction.WindowsSettings, AppsAction.Run]
+    function placeShown(i: int) -> bool {
+        return i == 0 ? Cfg.appMenuClassicShowDocuments : i == 1 ? Cfg.appMenuClassicShowPictures
+             : i == 2 ? Cfg.appMenuClassicShowMusic : i == 3 ? Cfg.appMenuClassicShowDownloads
+             : i == 4 ? Cfg.appMenuClassicShowRecentItems : i == 5 ? Cfg.appMenuClassicShowThisPC
+             : i == 6 ? Cfg.appMenuClassicShowControlPanel : i == 7 ? Cfg.appMenuClassicShowWinSettings
+             : Cfg.appMenuClassicShowRun
+    }
+    // The grid layout (Winzoo's appMenuLayout 1): tiles, appMenuGridCols
+    // across the menu's width, appMenuGridRows of them before it scrolls.
+    readonly property bool isGrid: Cfg.appMenuLayout == AppMenuLayout.Grid
+    readonly property int  gridCols: Math.max(1, Cfg.appMenuGridCols.value)
+    readonly property real cellW: Math.floor(Cfg.appMenuWidth.value / menu.gridCols)
+    readonly property real cellH: 32 + 16 + Math.ceil(Cfg.appMenuFontPx * 1.35) * 2 + 8
+    // A folder open in the grid shows Back first. Asked when needed, not a
+    // property: bound to the rows' count alone, it kept its old answer when a
+    // folder and what was shown before it had as many rows, and Esc closed
+    // the menu instead of going up.
+    function inGridFolder() -> bool {
+        return menu.isGrid && menu.rows.count > 0 && menu.rows.get(0).key == "b:"
+    }
+    width: menu.sideW + (menu.isGrid ? menu.cellW * menu.gridCols : Cfg.appMenuWidth.value) + menu.panelW
+    // The list's: appMenuMaxHeight at most, rounded down to whole rows -- at
+    // the full height its last row was cut through.
+    readonly property real listMenuH: menu.searchH + 2 * Cfg.appMenuPadding.value
+        + Cfg.appMenuEntryHeight.value * Math.max(1, Math.floor((Cfg.appMenuMaxHeight.value - menu.searchH - 2 * Cfg.appMenuPadding.value)
+                                                          / Math.max(1, Cfg.appMenuEntryHeight.value)))
+    height: menu.isGrid ? menu.searchH + 2 * Cfg.appMenuPadding.value + menu.cellH * Math.max(1, Cfg.appMenuGridRows.value)
+                        : menu.listMenuH
+
+    // Its size for the layout in use. A Window's width and height bindings are
+    // read once, when it is made: a layout switched later (classic's two
+    // columns, then the list) kept the old size. Set here at each opening.
+    function fitSize() {
+        menu.width = menu.sideW + (menu.isGrid ? menu.cellW * menu.gridCols : Cfg.appMenuWidth.value) + menu.panelW
+        menu.height = menu.isGrid ? menu.searchH + 2 * Cfg.appMenuPadding.value + menu.cellH * Math.max(1, Cfg.appMenuGridRows.value)
+                                  : menu.listMenuH
+    }
+
+    // Opened: an empty search, the keyboard in it.
+    function opened() {
+        menu.fitSize()
+        search.text = ""
+        menu.sel = -1
+        // The list keeps its place as folders open and close (src/model_sync.h):
+        // a menu opened anew starts at the top.
+        list.positionViewAtIndex(0, ListView.Beginning)
+        grid.positionViewAtIndex(0, GridView.Beginning)
+        search.forceActiveFocus()
+    }
+    // The view in use, kept on the row the keyboard is on.
+    function showSel() {
+        if (menu.isGrid) { grid.positionViewAtIndex(menu.sel, GridView.Contain) }
+        else { list.positionViewAtIndex(menu.sel, ListView.Contain) }
+    }
+
+    // The row the keyboard is on (Up and Down in the search box), -1 none.
+    // A search starts on its first result, as Windows' Start does.
+    property int sel: -1
+    // From a row inside a folder to the folder: the nearest row above it one
+    // level up.
+    function selParent() {
+        let d = menu.rows.get(menu.sel).depth
+        let i = menu.sel - 1
+        while (i >= 0 && menu.rows.get(i).depth >= d) { i = i - 1 }
+        if (i >= 0) {
+            menu.sel = i
+            list.positionViewAtIndex(i, ListView.Contain)
+        }
+    }
+    function moveSel(by: int) {
+        let n = menu.rows.count
+        if (n == 0) { return }
+        let at = menu.sel < 0 ? (by > 0 ? 0 : n - 1) : menu.sel + by
+        // Up from the grid's first row of tiles stays there: it went to the
+        // first tile, in another column.
+        if (at < 0 && by < -1) { return }
+        // ...and Down from its last row: it went to
+        // the last tile. From a row above it with nothing below in its column
+        // (a short last row), the last tile, as before.
+        if (at > n - 1 && by > 1 && Math.floor(menu.sel / by) == Math.floor((n - 1) / by)) { return }
+        menu.sel = Math.max(0, Math.min(n - 1, at))
+        menu.showSel()
+    }
+
+    // The window's edge, its rounding and its shadow are Windows 11's (DWM,
+    // src/apps.cpp place()): nothing drawn for them here.
+    Rectangle {
+        anchors.fill: parent
+        color: Look.menuBg
+
+        // ---- The sidebar: winzoo's Explorer, Settings and Power.
+        Column {
+            id: side
+            // Not in the classic layouts, which have none (sideW is 0 there):
+            // left visible, its buttons were 0 px wide but their glyphs still
+            // drawn, one over the other at the menu's bottom-left corner.
+            visible: Cfg.appMenuSidebarEnabled && !menu.isClassic
+            x: 0
+            y: 0
+            width: menu.sideW
+            height: parent.height
+
+            // Pushes the buttons shown down to the bottom: Winzee's own settings
+            // and those of the other three switched on (counting all four left
+            // a gap under them when one was off).
+            Item {
+                width: 1
+                height: Math.max(0, parent.height - menu.sideW * (1 + (Cfg.appMenuSidebarShowExplorer ? 1 : 0)
+                                                                    + (Cfg.appMenuSidebarShowSettings ? 1 : 0)
+                                                                    + (Cfg.appMenuSidebarShowPower ? 1 : 0)))
+            }
+
+            // winzee's own settings (winzoo's sidebar has its own too): two
+            // gears (E9F5), unlike Windows' Settings' one (E713) below.
+            Rectangle {
+                width: menu.sideW
+                height: menu.sideW
+                color: ownArea.containsMouse ? Look.menuHover : "transparent"
+                radius: Theme.controlRadius
+                Text { anchors.centerIn: parent; text: "\uE9F5"; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                MouseArea {
+                    id: ownArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    ToolTip.text: dTr("Winzee settings")
+                    ToolTip.visible: !Cfg.hideTooltips && containsMouse
+                    ToolTip.delay: Cfg.tooltipDelay.value
+                    onClicked: {
+                        AppsMenu.close()
+                        Host.openSettings()
+                    }
+                }
+            }
+
+            Rectangle {
+                visible: Cfg.appMenuSidebarShowExplorer
+                width: menu.sideW
+                height: menu.sideW
+                color: explorerArea.containsMouse ? Look.menuHover : "transparent"
+                radius: Theme.controlRadius
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                // Named, as the Winzee settings button above: the icons alone
+                // left two gears to tell apart.
+                MouseArea {
+                    id: explorerArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    ToolTip.text: dTr("File Explorer")
+                    ToolTip.visible: !Cfg.hideTooltips && containsMouse
+                    ToolTip.delay: Cfg.tooltipDelay.value
+                    onClicked: { AppsMenu.action(AppsAction.Explorer) }
+                }
+            }
+            Rectangle {
+                visible: Cfg.appMenuSidebarShowSettings
+                width: menu.sideW
+                height: menu.sideW
+                color: settingsArea.containsMouse ? Look.menuHover : "transparent"
+                radius: Theme.controlRadius
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                MouseArea {
+                    id: settingsArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    ToolTip.text: dTr("Windows settings")
+                    ToolTip.visible: !Cfg.hideTooltips && containsMouse
+                    ToolTip.delay: Cfg.tooltipDelay.value
+                    onClicked: { AppsMenu.action(AppsAction.WindowsSettings) }
+                }
+            }
+            Rectangle {
+                visible: Cfg.appMenuSidebarShowPower
+                width: menu.sideW
+                height: menu.sideW
+                color: powerArea.containsMouse ? Look.menuHover : "transparent"
+                radius: Theme.controlRadius
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                MouseArea {
+                    id: powerArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    ToolTip.text: dTr("Power")
+                    ToolTip.visible: !Cfg.hideTooltips && containsMouse && !powerMenu.opened
+                    ToolTip.delay: Cfg.tooltipDelay.value
+                    onClicked: {
+                        menu.updatesPending = AppsMenu.updatesPending()
+                        powerMenu.popup(menu.sideW, 0)
+                    }
+                }
+                // Updates waiting for a restart (src/apps.h updates_pending):
+                // "Update and restart" and "Update and shut down" before the
+                // plain items, as Windows' Start orders them.
+                Menu {
+                    id: powerMenu
+                    MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
+                    MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
+                    MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
+                    MenuItem { visible: menu.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
+                    MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
+                    MenuItem { visible: menu.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
+                    MenuItem { text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+                }
+            }
+        }
+
+        // ---- The search box.
+        TextField {
+            id: search
+            // Switched off: still there, unseen and read-only, 0 px high --
+            // it is what has the keyboard (opened() gives it the focus), and
+            // hidden it took none: Up, Down, Enter and Esc did nothing.
+            opacity: Cfg.appMenuSearchEnabled ? 1 : 0
+            readOnly: !Cfg.appMenuSearchEnabled
+            x: menu.sideW + Cfg.appMenuPadding.value
+            // Under the apps in the classic layouts, as Windows 7's.
+            y: menu.isClassic ? parent.height - menu.searchH : Cfg.appMenuPadding.value
+            width: Cfg.appMenuWidth.value - 2 * Cfg.appMenuPadding.value
+            height: Math.max(0, menu.searchH - Cfg.appMenuPadding.value)
+            placeholderText: dTr("Type to search")
+            font.pixelSize: Cfg.appMenuFontPx
+            rightPadding: 32   // room for the clear button
+            onTextChanged: {
+                AppsMenu.search(search.text)
+                menu.sel = search.text != "" ? 0 : -1
+                list.positionViewAtIndex(0, ListView.Beginning)   // a new search: its best first
+                grid.positionViewAtIndex(0, GridView.Beginning)
+            }
+            // Enter: the row the keyboard is on (a folder opens or closes, an
+            // app starts), else the first app.
+            onAccepted: {
+                if (menu.sel >= 0 && menu.sel < menu.rows.count) {
+                    // A folder of the grid, classic's "All programs" and the
+                    // Back rows show another list: the keyboard on its first
+                    // row (after its own Back). It stayed on the old one's
+                    // number -- another row, or past the end, where nothing
+                    // was highlighted.
+                    let k = menu.rows.get(menu.sel).key
+                    let other = k == "A:" || k == "B:" || (menu.isGrid && menu.rows.get(menu.sel).folder)
+                    AppsMenu.activate(k)
+                    if (other && menu.rows.count > 0) {
+                        let top = menu.rows.get(0).key
+                        menu.sel = (top == "b:" || top == "B:") && menu.rows.count > 1 ? 1 : 0
+                        menu.showSel()
+                    }
+                } else {
+                    let k = AppsMenu.firstKey()
+                    if (k != "") { AppsMenu.activate(k) }
+                }
+            }
+            // In the grid, Up and Down go a row of tiles at a time.
+            Keys.onDownPressed: { menu.moveSel(menu.isGrid ? menu.gridCols : 1) }
+            Keys.onUpPressed: { menu.moveSel(menu.isGrid ? -menu.gridCols : -1) }
+            // With no search typed (the tree is shown; with one the arrows
+            // move the caret): Right opens the highlighted folder, Left closes
+            // it -- or, on a row inside a folder, goes to that folder.
+            Keys.onRightPressed: {
+                if (menu.isGrid) {
+                    if (search.text == "") { menu.moveSel(1) }   // the next tile
+                } else if (search.text == "" && menu.sel >= 0 && menu.sel < menu.rows.count) {
+                    let r = menu.rows.get(menu.sel)
+                    if (r.folder && !r.expanded) { AppsMenu.activate(r.key) }
+                }
+            }
+            Keys.onLeftPressed: {
+                if (menu.isGrid) {
+                    if (search.text == "") { menu.moveSel(-1) }   // the tile before
+                } else if (search.text == "" && menu.sel >= 0 && menu.sel < menu.rows.count) {
+                    let r = menu.rows.get(menu.sel)
+                    if (r.folder && r.expanded) {
+                        AppsMenu.activate(r.key)
+                    } else if (r.depth > 0) {
+                        menu.selParent()
+                    }
+                }
+            }
+            // Escape on a search clears it, the whole menu back; in a folder
+            // open in the grid, goes up; else closes.
+            Keys.onEscapePressed: {
+                if (search.text != "") { search.text = "" }
+                else if (menu.inGridFolder()) { AppsMenu.activate("b:"); menu.sel = -1 }
+                else { AppsMenu.close() }
+            }
+
+            // The clear button, inside the box at its right end (searchclear.dil),
+            // while there is a search. A sibling of the field drawn over it did
+            // not show.
+            SearchClearButton {
+                visible: Cfg.appMenuSearchEnabled && search.text != ""
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                hoverColor: Look.menuHover
+                onClicked: {
+                    search.text = ""
+                    search.forceActiveFocus()
+                }
+            }
+        }
+
+        // ---- The apps.
+        ListView {
+            id: list
+            visible: !menu.isGrid
+            x: menu.sideW
+            y: menu.isClassic ? Cfg.appMenuPadding.value : menu.searchH + Cfg.appMenuPadding.value
+            width: Cfg.appMenuWidth.value
+            height: menu.isClassic ? parent.height - menu.searchH - 2 * Cfg.appMenuPadding.value
+                                   : parent.height - y - Cfg.appMenuPadding.value
+            clip: true
+            model: menu.rows
+            reuseItems: true
+
+            delegate: Rectangle {
+                id: row
+                width: list.width
+                height: Cfg.appMenuEntryHeight.value
+                color: "transparent"
+                // Whether the app is pinned to the taskbar, read as the menu
+                // opens (a binding to AppsMenu.barPinned was not read again
+                // when the bar's pins changed).
+                property bool barPinnedNow: false
+                // ...and whether it is pinned to the menu, the same way: the
+                // item's text bound to AppsMenu.isPinned kept saying "Pin" after a
+                // pin, and its click (read afresh) then unpinned.
+                property bool menuPinnedNow: false
+                // The row its menu opened for: the list reuses its delegates,
+                // and the apps' list changing under an open menu (a scan, an
+                // app installed) gave this one another row -- its picks,
+                // Uninstall among them, then acted on that one.
+                property string menuKey: ""
+
+                // The hover: inset and rounded by the theme's control radius, as
+                // Windows 11's Start menu draws its rows.
+                Rectangle {
+                    visible: rowArea.containsMouse || index == menu.sel
+                    x: 4
+                    y: 1
+                    width: row.width - 8
+                    height: row.height - 2
+                    radius: Theme.controlRadius
+                    color: Look.menuHover
+                }
+
+                Image {
+                    id: rowIcon
+                    visible: !model.folder
+                    x: Cfg.appMenuPadding.value + model.depth * 16
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 24
+                    height: 24
+                    source: model.icon
+                    sourceSize.width: Math.round(24 * Screen.devicePixelRatio)
+                    sourceSize.height: Math.round(24 * Screen.devicePixelRatio)
+                    asynchronous: true
+                }
+                // A folder: Segoe Fluent Icons' folder, and a chevron after its
+                // name that points down while it is open.
+                // Classic's "All programs" and its Back: an arrow, not a folder.
+                Text {
+                    visible: model.key == "A:" || model.key == "B:"
+                    x: Cfg.appMenuPadding.value + 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: model.key == "A:" ? "" : ""
+                    font.family: "SegoeIcons"
+                    font.pixelSize: 12
+                    color: Look.text
+                }
+                Text {
+                    visible: model.folder && model.key != "A:" && model.key != "B:"
+                    x: Cfg.appMenuPadding.value + model.depth * 16 + 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: ""
+                    font.family: "SegoeIcons"
+                    font.pixelSize: 18
+                    color: Look.folder
+                }
+                Text {
+                    visible: model.folder && model.key != "A:" && model.key != "B:"
+                    anchors.right: parent.right
+                    anchors.rightMargin: Cfg.appMenuPadding.value + 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: model.expanded ? "" : ""
+                    font.family: "SegoeIcons"
+                    font.pixelSize: 10
+                    color: Look.textDim
+                }
+                Text {
+                    x: rowIcon.x + 24 + 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: row.width - x - Cfg.appMenuPadding.value
+                    text: model.name
+                    elide: Text.ElideRight
+                    font.pixelSize: Cfg.appMenuFontPx
+                    color: Look.text
+                }
+                // One line under the last pin, a whole device pixel thick and
+                // on a whole pixel: 1 dp at 125 % fell between pixels and
+                // showed under some rows and not others.
+                Rectangle {
+                    visible: model.lastPinned
+                    x: Cfg.appMenuPadding.value
+                    y: Math.floor((row.height - 1) * Screen.devicePixelRatio) / Screen.devicePixelRatio
+                    width: row.width - 2 * Cfg.appMenuPadding.value
+                    height: 1 / Screen.devicePixelRatio
+                    color: Look.textDim
+                }
+
+                MouseArea {
+                    id: rowArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Dil.LeftButton | Dil.RightButton
+                    onClicked: (mouse) => {
+                        if (mouse.button == Dil.RightButton) {
+                            if (!model.folder) {
+                                row.menuKey = model.key
+                                row.barPinnedNow = AppsMenu.barPinned(row.menuKey)
+                                row.menuPinnedNow = AppsMenu.isPinned(row.menuKey)
+                                menu.readRowMenu(row.menuKey)
+                                rowMenu.popup(mouse.x, mouse.y)
+                            }
+                        } else {
+                            // The keyboard's row, when it is on one: this
+                            // folder's (its rows come or go under it, and the
+                            // highlight was left on another row) -- none once
+                            // "All programs" or Back shows another list.
+                            if (model.folder && menu.sel >= 0) {
+                                menu.sel = model.key == "A:" || model.key == "B:" ? -1 : index
+                            }
+                            AppsMenu.activate(model.key)
+                        }
+                    }
+                }
+                Menu {
+                    id: rowMenu
+                    MenuItem {
+                        text: dTr("Open")
+                        onTriggered: { AppsMenu.activate(row.menuKey) }
+                    }
+                    MenuItem {
+                        text: row.menuPinnedNow ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
+                        onTriggered: {
+                            if (row.menuPinnedNow) { AppsMenu.unpin(row.menuKey) } else { AppsMenu.pin(row.menuKey) }
+                        }
+                    }
+                    MenuItem {
+                        visible: AppsMenu.canPinToBar(row.menuKey)
+                        text: row.barPinnedNow ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
+                        onTriggered: {
+                            if (row.barPinnedNow) { AppsMenu.unpinFromBar(row.menuKey) } else { AppsMenu.pinToBar(row.menuKey) }
+                        }
+                    }
+                    // The rest (src/apps.h), each only for a row that has it.
+                    MenuSeparator { visible: menu.rowCanAdmin || menu.rowHasLocation || menu.rowCanUninstall || menu.rowHasMore }
+                    MenuItem {
+                        visible: menu.rowCanAdmin
+                        text: dTr("Run as administrator")
+                        onTriggered: { AppsMenu.runAsAdmin(row.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowHasLocation
+                        text: dTr("Open file location")
+                        onTriggered: { AppsMenu.openFileLocation(row.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowCanUninstall
+                        text: dTr("Uninstall")
+                        onTriggered: { AppsMenu.uninstall(row.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowHasMore
+                        text: dTr("More options")
+                        onTriggered: { AppsMenu.moreOptions(row.menuKey) }
+                    }
+                }
+            }
+        }
+
+        // ---- The classic layouts' right column: places, then Shut down at
+        // the bottom with the other power choices beside it (Windows 7's).
+        Rectangle {
+            id: panel
+            visible: menu.isClassic
+            x: menu.sideW + Cfg.appMenuWidth.value
+            y: 0
+            width: menu.panelW
+            height: parent.height
+            color: Look.buttonBg
+
+            Column {
+                x: 6
+                y: 10
+                width: panel.width - 12
+                spacing: 2
+                Repeater {
+                    model: menu.placeNames.length
+                    delegate: Rectangle {
+                        visible: menu.placeShown(index)
+                        width: parent.width
+                        height: visible ? 34 : 0
+                        radius: Theme.controlRadius
+                        color: placeArea.containsMouse ? Look.menuHover : "transparent"
+                        Text {
+                            x: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - 20
+                            text: index < menu.placeNames.length ? menu.placeNames[index] : ""
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.appMenuFontPx
+                            color: Look.text
+                        }
+                        MouseArea {
+                            id: placeArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: { AppsMenu.action(menu.placeActions[index]) }
+                        }
+                    }
+                }
+            }
+
+            // Shut down, and beside it the arrow to the other choices. The
+            // arrow stays with Shut down switched off, Shut down then in its
+            // menu: the classic layouts have no sidebar, and switched off
+            // with the row they had no power choice at all.
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: 10
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 10
+                spacing: 1
+                Rectangle {
+                    visible: Cfg.appMenuClassicShowShutDown
+                    width: shutText.width + 24
+                    height: 32
+                    radius: Theme.controlRadius
+                    color: shutArea.containsMouse ? Look.menuHover : Look.menuBg
+                    Text {
+                        id: shutText
+                        anchors.centerIn: parent
+                        text: dTr("Shut down")
+                        font.pixelSize: Cfg.appMenuFontPx
+                        color: Look.text
+                    }
+                    MouseArea { id: shutArea; anchors.fill: parent; hoverEnabled: true; onClicked: { AppsMenu.action(AppsAction.ShutDown) } }
+                }
+                Rectangle {
+                    width: 28
+                    height: 32
+                    radius: Theme.controlRadius
+                    color: shutMoreArea.containsMouse ? Look.menuHover : Look.menuBg
+                    Text {
+                        anchors.centerIn: parent
+                        text: ""
+                        font.family: "SegoeIcons"
+                        font.pixelSize: 10
+                        color: Look.text
+                    }
+                    MouseArea {
+                        id: shutMoreArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        onClicked: {
+                            menu.updatesPending = AppsMenu.updatesPending()
+                            classicPower.open()
+                        }
+                    }
+                    Menu {
+                        id: classicPower
+                        MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
+                        MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
+                        MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
+                        MenuItem { visible: menu.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
+                        MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
+                        MenuItem { visible: menu.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
+                        MenuItem { visible: !Cfg.appMenuClassicShowShutDown; text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+                    }
+                }
+            }
+        }
+
+        // ---- The apps as tiles (the grid layout): an icon over its name.
+        // A folder's tile opens it here, with a Back tile first.
+        GridView {
+            id: grid
+            visible: menu.isGrid
+            x: menu.sideW
+            y: menu.searchH + Cfg.appMenuPadding.value
+            width: menu.cellW * menu.gridCols
+            height: parent.height - y - Cfg.appMenuPadding.value
+            clip: true
+            model: menu.rows
+            cellWidth: menu.cellW
+            cellHeight: menu.cellH
+
+            delegate: Item {
+                id: tile
+                width: menu.cellW
+                height: menu.cellH
+                // As the list's rows: read as the menu opens.
+                property bool barPinnedNow: false
+                property bool menuPinnedNow: false
+                // The tile its menu opened for (as the list's rows' menuKey).
+                property string menuKey: ""
+
+                Rectangle {
+                    visible: tileArea.containsMouse || index == menu.sel
+                    x: 3
+                    y: 3
+                    width: tile.width - 6
+                    height: tile.height - 6
+                    radius: Theme.controlRadius
+                    color: Look.menuHover
+                }
+
+                Image {
+                    id: tileIcon
+                    visible: !model.folder
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 12
+                    width: 32
+                    height: 32
+                    source: model.icon
+                    sourceSize.width: Math.round(32 * Screen.devicePixelRatio)
+                    sourceSize.height: Math.round(32 * Screen.devicePixelRatio)
+                    asynchronous: true
+                }
+                // A folder (Segoe Fluent Icons' folder), or Back (its arrow).
+                Text {
+                    visible: model.folder
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 12
+                    height: 32
+                    verticalAlignment: Text.AlignVCenter
+                    text: model.key == "b:" ? "" : ""
+                    font.family: "SegoeIcons"
+                    font.pixelSize: model.key == "b:" ? 20 : 28
+                    color: model.key == "b:" ? Look.text : Look.folder
+                }
+                Text {
+                    x: 4
+                    y: 12 + 32 + 6
+                    width: tile.width - 8
+                    horizontalAlignment: Text.AlignHCenter
+                    text: model.name
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    font.pixelSize: Cfg.appMenuFontPx
+                    color: Look.text
+                }
+
+                MouseArea {
+                    id: tileArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    acceptedButtons: Dil.LeftButton | Dil.RightButton
+                    onClicked: (mouse) => {
+                        if (mouse.button == Dil.RightButton) {
+                            if (!model.folder) {
+                                tile.menuKey = model.key
+                                tile.barPinnedNow = AppsMenu.barPinned(tile.menuKey)
+                                tile.menuPinnedNow = AppsMenu.isPinned(tile.menuKey)
+                                menu.readRowMenu(tile.menuKey)
+                                tileMenu.popup(mouse.x, mouse.y)
+                            }
+                        } else {
+                            AppsMenu.activate(model.key)
+                            if (model.folder) { menu.sel = -1 }
+                        }
+                    }
+                }
+                Menu {
+                    id: tileMenu
+                    MenuItem {
+                        text: dTr("Open")
+                        onTriggered: { AppsMenu.activate(tile.menuKey) }
+                    }
+                    MenuItem {
+                        text: tile.menuPinnedNow ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
+                        onTriggered: {
+                            if (tile.menuPinnedNow) { AppsMenu.unpin(tile.menuKey) } else { AppsMenu.pin(tile.menuKey) }
+                        }
+                    }
+                    MenuItem {
+                        visible: AppsMenu.canPinToBar(tile.menuKey)
+                        text: tile.barPinnedNow ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
+                        onTriggered: {
+                            if (tile.barPinnedNow) { AppsMenu.unpinFromBar(tile.menuKey) } else { AppsMenu.pinToBar(tile.menuKey) }
+                        }
+                    }
+                    // The rest, as the list's rows have it.
+                    MenuSeparator { visible: menu.rowCanAdmin || menu.rowHasLocation || menu.rowCanUninstall || menu.rowHasMore }
+                    MenuItem {
+                        visible: menu.rowCanAdmin
+                        text: dTr("Run as administrator")
+                        onTriggered: { AppsMenu.runAsAdmin(tile.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowHasLocation
+                        text: dTr("Open file location")
+                        onTriggered: { AppsMenu.openFileLocation(tile.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowCanUninstall
+                        text: dTr("Uninstall")
+                        onTriggered: { AppsMenu.uninstall(tile.menuKey) }
+                    }
+                    MenuItem {
+                        visible: menu.rowHasMore
+                        text: dTr("More options")
+                        onTriggered: { AppsMenu.moreOptions(tile.menuKey) }
+                    }
+                }
+            }
+        }
+    }
+}

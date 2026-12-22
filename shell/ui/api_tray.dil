@@ -1,0 +1,86 @@
+// The notification area: its icons on the bar and in the overflow
+// (src/tray.cpp), and the network icon's menu (src/network.cpp).
+
+// What draws a tray icon: its app's own icon, or winzee from glyphs --
+// Windows' network icon, the volume (src/sysicons.h: Windows' own icon, its
+// picture replaced), the battery, Windows Security's state, updates waiting
+// for a restart.
+enum TrayKind { AppIcon, NetworkIcon, VolumeIcon, BatteryIcon, SecurityIcon, UpdatesIcon }
+// A dot in a glyph icon's corner, by what it says: all well (green),
+// something to look at (yellow), something that needs the user (red).
+enum TrayBadge { NoBadge, Good, Warning, Alert }
+// The mouse button an icon was clicked with (src/tray.cpp's numbering).
+enum ClickButton { LeftClick = 1, RightClick = 2, MiddleClick = 3 }
+// The network icon's right-click menu (src/network.cpp): Network & internet
+// settings, Network connections, the troubleshooter.
+enum NetworkPage { InternetSettings, Connections, Troubleshooter }
+
+// A notification-area icon.
+struct TrayRow
+{
+    key: string
+    tip: string
+    icon: string     // image://wztray/<slot>/<gen>
+    // An icon drawn from Segoe Fluent Icons' glyphs instead (Windows' own
+    // network icon, src/network.h): stacked, the background one faint.
+    glyph: string
+    glyphMiddle: string
+    glyphBack: string
+    kind: TrayKind
+    badge: TrayBadge   // a glyph icon's state dot (Windows Security, updates waiting)
+}
+
+// A tray icon in the settings window's list: on the bar or in the overflow.
+struct TrayPickRow
+{
+    key: string
+    name: string     // its tooltip's first line, or its program's name
+    icon: string
+    removed: bool    // switched off: shown nowhere
+    inOverflow: bool // behind the chevron
+}
+
+global Tray controller
+{
+    function click(key: string, button: ClickButton, doubled: bool)
+    // The pointer onto an icon or off it: its app told (hover pop-ups)...
+    function hover(key: string, on: bool)
+    // ...and moved over it (WM_MOUSEMOVE again, as Explorer sends it).
+    function pointerMove(key: string)
+    function wheel(key: string, notches: int)
+    // Where the bar shows an icon (dp within the bar window), for
+    // Shell_NotifyIconGetRect; unplaced when its button goes.
+    function placed(key: string, screen: string, x: real, y: real, w: real, h: real, ratio: real)
+    function unplaced(key: string)
+    // The order and the overflow: dragged on the bar, into the overflow, out
+    // of it (to: -1, its saved place).
+    function move(key: string, to: int)
+    function hide(key: string)
+    function show(key: string, to: int)
+    // Where an icon goes, from the settings list: 0 the bar, 1 the overflow, 2 nowhere.
+    function setPlace(key: string, place: int)
+    // A pick of the network icon's right-click menu.
+    function openNetwork(what: NetworkPage)
+
+    // The keyboard in the notification area (Win+B, as Windows' own taskbar;
+    // src/tray.cpp keyboard_enter): the bar on `keyboardScreen` (its
+    // Screen.name; "" none) has it, its tray row moving along the icons.
+    // `keyboardAsks` counts each Win+B -- pressed again, the bar takes the
+    // keyboard again though the screen is the same.
+    readonly property string keyboardScreen: ""
+    readonly property int    keyboardAsks: 0
+    // Enter or Space on an icon (its app told NIN_KEYSELECT, as Explorer
+    // tells it), the menu key or Shift+F10 (its menu), and the keyboard let
+    // go: Escape gives the window in front before it back (`back`).
+    function keySelect(key: string)
+    function keyMenu(key: string)
+    function keyboardDone(back: bool)
+    // Where a bar shows its overflow chevron (dp within the bar window, as
+    // placed; w 0: not shown): a key on an icon behind it is told to its app
+    // at the chevron's place.
+    function chevronPlaced(screen: string, x: real, y: real, w: real, h: real, ratio: real)
+    // The network icon's own menu asked for from the keyboard: the icon on
+    // the bar on `monitor` opens it (its menu is the bar's, traybutton.dil) --
+    // with `behind`, the one in that bar's overflow.
+    signal networkMenuAsked(monitor: string, behind: bool)
+}

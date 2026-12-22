@@ -1,0 +1,328 @@
+// One app of a pinned group's popup (bar.dil's groupMenu): a row that
+// launches it, and a right click on it opens the app's own menu beside the
+// row (DIL's Menu.openBeside()), the group's popup staying up under it, as a
+// submenu cascades. A pick in the app's menu closes both; Escape or Left
+// only the app's menu. A group set to show icons only has a grid of
+// GroupAppTile instead of the rows; both open the same GroupAppMenu.
+
+import "globals.dil"
+import "api_jumps.dil"
+import "api_pins.dil"
+
+// The app's own menu (a right click on its row or its tile): its jump list,
+// Open, its Options, and the group's own picks for it. load() reads the jump
+// list now, before openBeside() -- which opens it beside what it is written
+// in, the group's popup staying up under it.
+GroupAppMenu : Menu {
+    id: appMenu
+
+    property string path: ""
+    property string screenName: ""
+    // The group as the bar's menu saw it (found again by it: src/pins.h).
+    property PinRef groupRef: PinRef { at: -1 }
+    property int    childAt: -1   // the app's place in the group
+
+    // The app's jump list, as the menu last opened read it.
+    property JumpList jumps: JumpList {}
+
+    function load() {
+        appMenu.jumps = Jumps.forPath(appMenu.path)
+    }
+
+    MenuItem {
+        visible: appMenu.jumps.rows.length > 0
+        enabled: false
+        text: appMenu.jumps.heading
+        font.weight: Font.DemiBold
+    }
+    Instantiator {
+        model: appMenu.jumps.rows.length
+        delegate: MenuItem {
+            id: groupJump
+            // A later section's heading: bold, a line above it (it read
+            // as one more greyed-out entry).
+            readonly property bool head: appMenu.jumps.rows[index].isHeading
+            text: appMenu.jumps.rows[index].name
+            enabled: !groupJump.head
+            font.weight: groupJump.head ? Font.DemiBold : 0
+            onTriggered: { Jumps.open(appMenu.jumps.rows[index], appMenu.screenName) }
+            Rectangle {
+                visible: groupJump.head
+                x: 8
+                y: 0
+                width: parent.width - 16
+                height: 1
+                color: Theme.outlineVariant
+            }
+        }
+    }
+    MenuSeparator { visible: appMenu.jumps.rows.length > 0 }
+    MenuItem {
+        text: dTr("Open")
+        onTriggered: { Pins.launchPin(appMenu.path, appMenu.screenName) }
+    }
+    MenuItem {
+        text: dTr("Options...")
+        onTriggered: { Pins.askOptions(appMenu.path) }
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Take out of group")
+        onTriggered: { Pins.takeOutOfGroup(appMenu.groupRef, ChildRef { at: appMenu.childAt, path: appMenu.path }) }
+    }
+    MenuItem {
+        text: dTr("Use as group cover")
+        onTriggered: { Pins.setGroupCover(appMenu.groupRef, ChildRef { at: appMenu.childAt, path: appMenu.path }) }
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Unpin from group")
+        onTriggered: { Pins.removeFromGroup(appMenu.groupRef, ChildRef { at: appMenu.childAt, path: appMenu.path }) }
+    }
+}
+
+GroupAppRow : MenuItem {
+    id: appRow
+
+    property string path: ""
+    property string screenName: ""
+    property PinRef groupRef: PinRef { at: -1 }   // the group, as the bar's menu saw it
+    property int    childAt: -1   // the app's place in the group
+
+    // Picked from the keyboard (Enter): the row's own pick, which closes the popup.
+    onTriggered: { Pins.launchPin(appRow.path, appRow.screenName) }
+
+    // A drag (left button, past 6 px) reorders the group's apps as the
+    // stack's column does (stackitem.dil): the row follows the pointer up or
+    // down the popup, the rows it passes step aside (`shift`), and it takes
+    // the place it is let go at -- dragMoved/dropped say which (0..count-1).
+    // A left click with no drag launches the app; the bar closes the popup
+    // (used). The rows are all one height.
+    property int  count: 1
+    // How far it steps aside while another row is dragged past it (the bar's
+    // groupShift, given this row's place and height).
+    property real shift: 0
+    property bool moved: false
+    property bool leftPress: false
+    property real pressAt: 0
+    property real dragDelta: 0
+    readonly property real offset: appRow.moved
+        ? Math.max(-appRow.childAt * appRow.height, Math.min((appRow.count - 1 - appRow.childAt) * appRow.height, appRow.dragDelta))
+        : appRow.shift
+    // The place a drag now points at.
+    readonly property int slot: Math.max(0, Math.min(appRow.count - 1, appRow.childAt + Math.round(appRow.offset / Math.max(1, appRow.height))))
+    transform: Translate { y: appRow.offset }
+    z: appRow.moved ? 10 : 0
+    signal dragMoved(int to)
+    signal dropped(int to)
+    signal dragCanceled()
+    signal used()
+
+    // Left: a launch or a drag; right: the app's own menu; middle: a new
+    // instance with middleClickClose's NewInstance, as on a bar pin (bar.dil)
+    // -- a group's apps are pinned apps too. The popup is
+    // a Menu, its rows in a scroll view: without preventStealing an up/down
+    // drag was taken for a scroll and never let go (stackitem.dil).
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Dil.LeftButton | Dil.MiddleButton | Dil.RightButton
+        preventStealing: true
+        onPressed: (mouse) => {
+            appRow.moved = false
+            appRow.dragDelta = 0
+            appRow.pressAt = mouse.y
+            appRow.leftPress = mouse.button == Dil.LeftButton
+        }
+        onCanceled: {
+            appRow.moved = false
+            appRow.dragDelta = 0
+            appRow.dragCanceled()
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed || !appRow.leftPress) { return }
+            // The area moves with the row (its transform): the pointer's own
+            // way is where it is now plus how far the row has gone.
+            appRow.dragDelta = mouse.y + appRow.offset - appRow.pressAt
+            if (!appRow.moved && Math.abs(appRow.dragDelta) > 6) { appRow.moved = true }
+            if (appRow.moved) { appRow.dragMoved(appRow.slot) }
+        }
+        onReleased: (mouse) => {
+            if (appRow.moved) {
+                let to = appRow.slot
+                appRow.moved = false
+                appRow.dragDelta = 0
+                appRow.dropped(to)
+                return
+            }
+            // Let go off the row (pressed, then the pointer taken away
+            // sideways, or by a button that does not drag): no click, as on
+            // a bar pin (bar.dil) -- it still launched.
+            if (mouse.x < 0 || mouse.y < 0 || mouse.x >= appRow.width || mouse.y >= appRow.height) { return }
+            if (mouse.button == Dil.RightButton) {
+                appRow.openAppMenu()
+            } else if (mouse.button == Dil.MiddleButton) {
+                if (Cfg.middleClickClose == MiddleClick.NewInstance) {
+                    Pins.launchPin(appRow.path, appRow.screenName)
+                    appRow.used()
+                }
+            } else if (appRow.leftPress) {
+                Pins.launchPin(appRow.path, appRow.screenName)
+                appRow.used()
+            }
+        }
+    }
+
+    function openAppMenu() {
+        appMenu.load()
+        appMenu.openBeside()
+    }
+
+    GroupAppMenu {
+        id: appMenu
+        path: appRow.path
+        screenName: appRow.screenName
+        groupRef: appRow.groupRef
+        childAt: appRow.childAt
+    }
+}
+
+// One app of a group whose popup shows icons only (its Options' "Show icons
+// only"): a square of the bar's pin size in the popup's grid, its name as a
+// tooltip. As the row: a left click launches it, a right click opens its own
+// menu beside it, and a drag (past 6 px) reorders the group -- here across
+// the grid, the tiles between stepping to the next or the previous place
+// (`place`, the bar's groupPlace) and the dragged one taking the place it is
+// let go at.
+GroupAppTile : Item {
+    id: tile
+
+    property string path: ""
+    property string screenName: ""
+    property string name: ""
+    property string icon: ""
+    property PinRef groupRef: PinRef { at: -1 }
+    property int    childAt: -1
+    property int    count: 1
+    property int    cols: 1
+    // A tile's side and the gap after it (Cfg.pinnedSpacing.value).
+    property real   size: 36
+    property real   step: tile.size + Cfg.pinnedSpacing.value
+    // Where it is drawn while another tile is dragged: its own place, or the
+    // one before or after it.
+    property int    place: tile.childAt
+
+    width: tile.size
+    height: tile.size
+
+    property bool moved: false
+    property bool leftPress: false
+    property real pressX: 0
+    property real pressY: 0
+    property real dragX: 0
+    property real dragY: 0
+
+    readonly property int  row: Math.floor(tile.childAt / tile.cols)
+    readonly property int  col: tile.childAt - tile.row * tile.cols
+    readonly property int  lastRow: Math.floor((tile.count - 1) / tile.cols)
+    readonly property int  placeRow: Math.floor(tile.place / tile.cols)
+    readonly property int  placeCol: tile.place - tile.placeRow * tile.cols
+    readonly property real offX: tile.moved
+        ? Math.max(-tile.col * tile.step, Math.min((tile.cols - 1 - tile.col) * tile.step, tile.dragX))
+        : (tile.placeCol - tile.col) * tile.step
+    readonly property real offY: tile.moved
+        ? Math.max(-tile.row * tile.step, Math.min((tile.lastRow - tile.row) * tile.step, tile.dragY))
+        : (tile.placeRow - tile.row) * tile.step
+    // The place a drag now points at.
+    readonly property int slot: Math.min(tile.count - 1,
+        Math.max(0, Math.min(tile.lastRow, tile.row + Math.round(tile.offY / Math.max(1, tile.step)))) * tile.cols
+        + Math.max(0, Math.min(tile.cols - 1, tile.col + Math.round(tile.offX / Math.max(1, tile.step)))))
+    transform: Translate { x: tile.offX; y: tile.offY }
+    z: tile.moved ? 10 : 0
+    signal dragMoved(int to)
+    signal dropped(int to)
+    signal dragCanceled()
+    signal used()
+
+    Rectangle {
+        anchors.fill: parent
+        radius: Theme.controlRadius
+        color: tileArea.containsMouse || tile.moved ? Look.menuHover : "transparent"
+    }
+    Image {
+        visible: tile.icon != ""
+        anchors.centerIn: parent
+        width: Math.max(16, Math.min(Cfg.pinnedIconSize.value, tile.size - 8))   // as the bar's pins
+        height: width
+        source: tile.icon
+        sourceSize.width: Math.round(width * Screen.devicePixelRatio)
+        sourceSize.height: Math.round(height * Screen.devicePixelRatio)
+        asynchronous: true
+    }
+
+    MouseArea {
+        id: tileArea
+        anchors.fill: parent
+        hoverEnabled: true
+        // Middle: as a row's (above).
+        acceptedButtons: Dil.LeftButton | Dil.MiddleButton | Dil.RightButton
+        preventStealing: true
+        ToolTip.text: tile.name
+        ToolTip.visible: !Cfg.hideTooltips && containsMouse && tile.name != "" && !tile.moved && !appMenu.opened
+        ToolTip.delay: Cfg.tooltipDelay.value
+        onPressed: (mouse) => {
+            tile.moved = false
+            tile.dragX = 0
+            tile.dragY = 0
+            tile.pressX = mouse.x
+            tile.pressY = mouse.y
+            tile.leftPress = mouse.button == Dil.LeftButton
+        }
+        onCanceled: {
+            tile.moved = false
+            tile.dragX = 0
+            tile.dragY = 0
+            tile.dragCanceled()
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed || !tile.leftPress) { return }
+            // The area moves with the tile (its transform): the pointer's own
+            // way is where it is now plus how far the tile has gone.
+            tile.dragX = mouse.x + tile.offX - tile.pressX
+            tile.dragY = mouse.y + tile.offY - tile.pressY
+            if (!tile.moved && (Math.abs(tile.dragX) > 6 || Math.abs(tile.dragY) > 6)) { tile.moved = true }
+            if (tile.moved) { tile.dragMoved(tile.slot) }
+        }
+        onReleased: (mouse) => {
+            if (tile.moved) {
+                let to = tile.slot
+                tile.moved = false
+                tile.dragX = 0
+                tile.dragY = 0
+                tile.dropped(to)
+                return
+            }
+            // Let go off the tile: no click (as a row's, above).
+            if (!tileArea.containsMouse) { return }
+            if (mouse.button == Dil.RightButton) {
+                appMenu.load()
+                appMenu.openBeside()
+            } else if (mouse.button == Dil.MiddleButton) {
+                if (Cfg.middleClickClose == MiddleClick.NewInstance) {
+                    Pins.launchPin(tile.path, tile.screenName)
+                    tile.used()
+                }
+            } else if (tile.leftPress) {
+                Pins.launchPin(tile.path, tile.screenName)
+                tile.used()
+            }
+        }
+    }
+
+    GroupAppMenu {
+        id: appMenu
+        path: tile.path
+        screenName: tile.screenName
+        groupRef: tile.groupRef
+        childAt: tile.childAt
+    }
+}

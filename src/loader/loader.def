@@ -1,0 +1,4 @@
+LIBRARY winzee_loader
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE

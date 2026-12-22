@@ -1,0 +1,102 @@
+// A small window that asks for a name (a new pinned group, a group renamed):
+// shown each time Pins.nameAsked says so, with its title and the text it
+// opens with. OK or Enter hands the text to Pins.nameAnswered (src/pins.cpp);
+// Cancel, Escape or closing it drops it.
+
+import "globals.dil"
+import "api_pins.dil"
+import "api_host.dil"
+
+NameAskWindow : Window {
+    id: ask
+
+    title: ask.askTitle
+    width: 380
+    height: 150
+    minimumWidth: 300
+    // Tall enough for the label and the field (fit()).
+    minimumHeight: fields.y + fields.height + 20 + buttons.height + 14
+    color: Theme.pageColor
+
+    // The ask open now: its ticket (Pins.nameAnswered passes it back) and
+    // title. The text is written to the field by begin().
+    property int    askTicket: 0
+    property string askTitle: ""
+    Connections {
+        target: Pins
+        onNameAsked: { ask.begin(ticket, heading, initial) }
+    }
+
+    // Shown, the text filled in and all of it selected, ready to type over.
+    function begin(ticket: int, heading: string, initial: string) {
+        ask.askTicket = ticket
+        ask.askTitle = heading
+        Host.darkTitles(Look.dark)
+        ask.show()
+        ask.raise()
+        ask.requestActivate()
+        field.text = initial
+        ask.fit()
+        field.selectAll()
+        field.forceActiveFocus()
+    }
+    function finish(ok: bool) {
+        if (ok) { Pins.nameAnswered(ask.askTicket, field.text) }
+        ask.hide()
+    }
+    // Tall enough for the label and the field at the text size set
+    // (Cfg.fontPx, up to 28 px): at fixed heights the label ran into the
+    // field from ~20 px. A taller window is kept so.
+    // minimumHeight follows the fields; the height grows to it only as it is
+    // shown, never from what it read hidden (pinoptions.dil fit()).
+    function fit() {
+        if (ask.height < ask.minimumHeight) { ask.height = ask.minimumHeight }
+    }
+
+    // Escape anywhere: as Cancel (as pinoptions.dil). On the field alone, it
+    // did nothing once Tab had moved to a button.
+    Item {
+        anchors.fill: parent
+        Keys.onEscapePressed: { ask.finish(false) }
+
+        Column {
+            id: fields
+            x: 18
+            y: 16
+            width: ask.width - 36
+            spacing: 6
+
+            Text {
+                text: dTr("Name:")
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textPrimary
+            }
+            TextField {
+                id: field
+                width: fields.width
+                font.pixelSize: Cfg.fontPx
+                // As OK, which an empty name leaves disabled: Enter on an empty
+                // field closed the window, the ask dropped.
+                onAccepted: { if (field.text.trim() != "") { ask.finish(true) } }
+                Keys.onEscapePressed: { ask.finish(false) }
+            }
+        }
+        Row {
+            id: buttons
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            spacing: 10
+            Button {
+                text: dTr("OK")
+                enabled: field.text.trim() != ""
+                onClicked: { ask.finish(true) }
+            }
+            Button {
+                text: dTr("Cancel")
+                onClicked: { ask.finish(false) }
+            }
+        }
+    }
+}

@@ -75,28 +75,19 @@ Paths inside your user folders are saved so another user or PC finds them in its
 
 ## Licence
 
-Winzee is **free for personal use**. There are no ads, no trial period, no sign-up and no telemetry. Winzee never connects to the internet on its own, not even for update checks. Don't take my word for it: watch it with your firewall or any network monitor, or use AI tools on the Winzee binaries to check any of those claims yourself.
+Winzee is **free and open source**, under the [MIT License](LICENSE): you may use it anywhere, at home or at work, and copy, modify and share it, as long as the copyright and licence notice stay with it.
 
-**At work**
-- Using Winzee at work or in an organisation isn't allowed yet. A commercial licence may come in the future.
+There are no ads, no trial period, no sign-up and no telemetry. Winzee never connects to the internet on its own, not even for update checks. Don't take my word for it: read the source, or watch it with your firewall or any network monitor.
 
-**You may**
-- use Winzee on as many computers of your own as you like;
-- decompile Winzee to analyse it;
-- copy it and share the unmodified binaries with anyone, as long as you don't charge for it.
-
-**You may not**
-- sell Winzee, or bundle it with something you sell, without permission;
-- modify or repackage the binaries, or hand them out under another name;
-- remove or change the About page or its third-party licence notices.
+To build it yourself, see [Building Winzee](#building-winzee).
 
 **No warranty. This is important.** Winzee is provided "as is", without warranty of any kind. The author is not liable for lost data or any other damage that comes from using it.
 
-Copyright © 2026 riozebratubo. All rights reserved.
+Copyright © 2026 riozebratubo.
 
 ## Third-party code
 
-Winzee is written in C++ on the Windows API, with its own UI framework. These pieces of third-party code are built into it, and each keeps its own licence:
+Winzee is written in C++ on the Windows API, with its UI built on [DIL](https://github.com/riozebratubo/dil), my own UI framework (MIT). These pieces of third-party code are built into it, and each keeps its own licence:
 
 - [MinHook](https://github.com/TsudaKageyu/minhook) (BSD 2-Clause), in the modules that load into Explorer
 - [SQLite](https://sqlite.org) (public domain), for the settings database
@@ -104,6 +95,58 @@ Winzee is written in C++ on the Windows API, with its own UI framework. These pi
 - Unicode Character Database tables (Unicode License v3), for text handling
 
 The full licence texts are in **Settings → About**.
+
+## Building Winzee
+
+Winzee has two sides: the modules that load into Explorer, built with MSVC, and the shell and the installer, which are [DIL](https://github.com/riozebratubo/dil) apps built by DIL's build script. Winzee's own `build-all.bat` runs both, so you set up DIL first, then build from this folder.
+
+**1. Get DIL and Winzee, side by side.**
+
+```powershell
+git clone https://github.com/riozebratubo/dil
+git clone https://github.com/riozebratubo/winzee
+```
+
+**2. Set up the machine (once).** DIL has a script that installs what its Windows builds need: Visual Studio with the C++ workload, its Clang tools, CMake and a Windows 11 SDK. Run it from a normal PowerShell, then open a new terminal.
+
+```powershell
+cd dil
+.\install-deps-windows.ps1 -NoAndroid     # add -DryRun to see what it would do first
+```
+
+`-NoAndroid` skips the JDK and the Android SDK, which Winzee does not need. If you already have Visual Studio with the **Desktop development with C++** workload and the **C++ Clang tools for Windows** component, you can skip this step. To do it by hand, see DIL's [BUILD.md](https://github.com/riozebratubo/dil/blob/main/BUILD.md). Git must be on the path too: the first build fetches MinHook's source.
+
+**3. Build Winzee, from the Winzee folder.**
+
+```powershell
+cd ..\winzee
+.\build-all.bat -Release -DilRoot ..\dil
+```
+
+The result is `out\winzee-win64\`: `winzee_setup.exe` with the files it installs. Run it to install your build. Without `-Release` the build is a debug one, in `out\winzee-win64-debug\`. Add `-Compiler msvc` to build the DIL parts with `cl.exe` instead of clang-cl.
+
+`-DilRoot` says where your DIL checkout is, and it need not be beside Winzee's folder. To leave it out, put a `dil-root.txt` in this folder whose first line is the path to your DIL checkout (it is in `.gitignore`), or set `DIL_ROOT`; the same file serves an IDE or `cmake` run by hand. DIL's BUILD.md, "Which DIL builds an app", has the details.
+
+The build scripts find the Visual Studio the machine has (the newest with the MSVC x64 tools, through `vswhere`), whatever its version. Set `WINZEE_VS` to a Visual Studio install folder to pick one by hand. `build.bat vs` writes a solution for that Visual Studio into `build\vs\`.
+
+`build-all.bat -Part core|shell|setup` builds one part on its own, into `build\`.
+
+### The development scripts
+
+**Warning: these scripts change the running system. They are for developing Winzee, not for installing it.** To install Winzee, use the installer from the releases page or the `winzee_setup.exe` you built.
+
+- `install.bat` builds the debug Explorer modules and registers that build with Explorer.
+- `rebuild.bat` closes Winzee, builds the Explorer modules and the shell, and registers them again.
+- `uninstall.bat` removes that registration.
+
+Each of them:
+
+- asks for administrator rights, because it writes to the registry under `HKEY_LOCAL_MACHINE`;
+- **restarts Explorer**: the taskbar and the desktop go away for a moment and open File Explorer windows are closed, so save your work first;
+- loads the build from your `build\` folder into Explorer. A broken build can make Explorer crash or restart in a loop. Winzee turns itself off after repeated failed starts, and `uninstall.bat` removes it;
+- registers the files where they are: deleting or cleaning `build\` while they are registered leaves Explorer pointing at missing files, so run `uninstall.bat` first.
+
+Do not run them on a machine that has a released Winzee installed unless you mean to replace it with your build, and do not run them on a machine you cannot afford to have interrupted. As with the rest of Winzee, you run them at your own risk: see the no-warranty notice above.
 
 ## Donations are welcome
 

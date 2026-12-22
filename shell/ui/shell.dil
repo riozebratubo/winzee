@@ -1,0 +1,94 @@
+// The host: the app's own window, never shown at start (src/app.cpp). It makes
+// one BarWindow per monitor and holds the one apps menu (src/apps.cpp opens
+// and places it) and the settings window.
+
+import "globals.dil"
+import "api_host.dil"
+import "bar.dil"
+import "appsmenu.dil"
+import "settings.dil"
+import "nameask.dil"
+import "pinoptions.dil"
+import "groupoptions.dil"
+import "api_apps.dil"
+import "api_settings.dil"
+
+Shell : Item {
+    id: host
+
+    // One bar for each screen there is, made once per index and kept: a bar
+    // whose screen went hides itself and comes back with it (bar.dil's
+    // `there`). Run again whenever the number of screens changes, it makes
+    // the bars for indexes new to it -- a monitor plugged in while the shell
+    // runs had no bar until the shell was restarted.
+    property int barsMade: 0
+    function openBars() {
+        let count = Application.screens.length
+        if (count <= host.barsMade) { return }
+        for i in host.barsMade..count {
+            let b = BarWindow.create(bars, { screenIndex: i })
+            if (b.wanted) { b.show() }
+        }
+        host.barsMade = count
+        // Shown is docked: AppBarWindow reserves its strip as it shows.
+        Host.barsUp(count)
+    }
+    property int screenCount: Application.screens.length
+    onScreenCountChanged: { host.openBars() }
+
+    Component.onCompleted: {
+        host.applyLook()
+        host.openBars()
+    }
+
+    // The controls (menus, switches, the settings window) follow winzoo's
+    // theme -- its light or dark and its accent -- not Windows' own, which
+    // they follow by default.
+    function applyLook() {
+        Theme.dark = Look.dark
+        Theme.accentColor = Look.accent
+        Theme.customAccent = true
+        // ...and the title bars of the windows up, light or dark with them.
+        Host.darkTitles(Look.dark)
+    }
+    property bool  lookDark: Look.dark
+    property color lookAccent: Look.accent
+    onLookDarkChanged: { host.applyLook() }
+    onLookAccentChanged: { host.applyLook() }
+
+    Item { id: bars }
+
+    // The apps menu follows AppsMenu.open (src/apps.cpp sets it).
+    AppsMenuWindow { id: appsMenu }
+
+    property bool menuOpen: AppsMenu.open
+    onMenuOpenChanged: {
+        if (host.menuOpen) {
+            appsMenu.show()
+            appsMenu.opened()
+        } else {
+            appsMenu.hide()
+        }
+    }
+
+    // The settings window: shown, raised and given the keyboard each time
+    // something asks (Host.settingsAsked: src/app.cpp).
+    SettingsWindow { id: settingsWin }
+    Connections {
+        target: Host
+        onSettingsAsked: {
+            Host.darkTitles(Look.dark)
+            settingsWin.show()
+            settingsWin.raise()
+            settingsWin.requestActivate()
+            SettingsUi.windowShown()   // its rows read again, its button on the bar (src/settings_ui.cpp)
+        }
+    }
+
+    // The pins' dialogs (src/pins.cpp), each showing itself when asked
+    // (api_pins.dil): the name window (a new pinned group, a group renamed),
+    // a pinned app's Options, a pinned group's Options.
+    NameAskWindow { id: nameWin }
+    PinOptionsWindow { id: optionsWin }
+    GroupOptionsWindow { id: groupOptionsWin }
+}

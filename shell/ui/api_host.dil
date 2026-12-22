@@ -1,0 +1,25 @@
+// The host (src/app.cpp): the shell's own process and windows.
+
+global Host controller
+{
+    // The settings window is wanted (Host.openSettings, the tray icon's menu,
+    // a second winzee_shell.exe started): shown, raised and given the keyboard.
+    signal settingsAsked()
+    function openSettings()
+
+    function quit()
+    function restart()
+    // The bars are docked: winzee.dll may hide Windows' taskbar.
+    function barsUp(bars: int)
+    // Every icon read again ("Rebuild icon cache").
+    function rebuildIcons()
+    // The floating bar, by its window: placed, and dragged.
+    function placeFloatingBar(screen: string, ratio: real)
+    function moveFloatingBar(screen: string, dx: real, dy: real, ratio: real, save: bool)
+    // Windows' title bars of winzee's own windows drawn light or dark, as the
+    // windows are (Look.dark; the host follows Windows' otherwise). Always
+    // dark, a light theme had dark title bars over light pages.
+    function darkTitles(dark: bool)
+    // A line in the shell's log ("[ui] ..."), for tracing the .dil side.
+    function logLine(text: string)
+}

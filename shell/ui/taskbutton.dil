@@ -1,0 +1,668 @@
+// One task button: a window's icon and title, as winzoo's TaskButton draws it
+// (winzoo's TaskButton.cpp). Left click: Tasks.activate (front ->
+// minimized with clickMinimizesFront, else brought forward). Middle click:
+// closes, a new instance or nothing (middleClickClose).
+// Right click: the window's menu, its jump list first.
+//
+// The button is the bar's whole height -- what a click lands on, out to the
+// screen's edge (a pointer thrown against it, Fitts' law; Winzoo's margin
+// there missed) -- and draws its face inset by `inset` within that.
+
+native {
+#include "src/tasks.h"
+}
+
+import "globals.dil"
+import "api_tasks.dil"
+import "stackitem.dil"
+import "progressfill.dil"
+import "windowmenu.dil"
+import "api_apps.dil"
+
+TaskButton : Item {
+    id: btn
+
+    required property string key
+    required property string title
+    required property string icon
+    required property bool   active
+    required property bool   minimized
+    required property Progress progressState
+    required property real   progress
+    required property string overlay
+    required property bool   chosen
+    required property bool   flashing
+    // A stack (stackTaskButtons, src/tasks.cpp): its id (0 none) and how many
+    // windows it holds. This button is its first window's, the others coming
+    // out of it in a column glued to the bar when hovered (stackMenu) -- or,
+    // stackStyle 1, the stack's own button (`rep`), every window in the column.
+    required property int    stack
+    required property int    stackCount
+    // A button new to a bar that had its buttons (animateButtonOpenClose):
+    // the share of its length it is drawn at, 0 -> 1 as it grows in -- the
+    // bar's arriveShare, the same clock the buttons after it move aside on.
+    property real grown: 1
+    // Another button is dragged onto this one's middle: let go, they stack.
+    property bool stackTarget: false
+    // A stack button (stackStyle 1): it stands for the stack, not a window --
+    // a stack glyph, the title of the window last in front, a click opens
+    // (or closes) the column of all its windows. Its key is still the stack's
+    // first window's: the handle a drag and the bar's places go by. That
+    // one closing, the key changes here (the button stays, its column too).
+    readonly property bool rep: btn.stack > 0 && Cfg.stackStyle == StackStyle.StackButton
+    // The column is open because of a click (not only the hover): a click
+    // then closes it. Opened by the hover, a click keeps it open -- what the
+    // click was for. (A press on the button used to close a hover-opened
+    // column and be spent doing it: the first click "did nothing" and the
+    // second opened it.)
+    property bool columnByClick: false
+    property model<TaskRow> members bind "wz::tasks::stack_rows(stack_)"
+    // Which of the column's windows the pointer is on ("" none; each entry
+    // names itself, and clears only its own name), and whether one is being
+    // dragged: the column stays open meanwhile. (A count of hovered entries
+    // went below zero on a stray "not hovered" as an entry was made, and the
+    // column closed under the pointer.)
+    property string columnHoverKey: ""
+    // An entry came or went with the column open (a window of the stack
+    // closed by itself): the entry the pointer was on may be the one gone,
+    // and it never says "not hovered" -- its name stayed, and the column
+    // stayed open after the pointer left. Forgotten, and the pointer looked
+    // for again (columnCloseTimer keeps the column while it is still on it).
+    property int  memberCount: btn.members.count
+    onMemberCountChanged: {
+        if (stackMenu.opened) {
+            btn.columnHoverKey = ""
+            // ...and so may the one being dragged: its drag, never ended,
+            // kept the column open for good. One still dragged says where it
+            // is again at its next move.
+            btn.columnDragFrom = -1
+            btn.columnDragTo = -1
+            columnCloseTimer.start()
+        }
+    }
+    property int  columnDragFrom: -1
+    property int  columnDragTo: -1
+    // The column opens from the bar's side: under a top bar its first entry
+    // is by the bar; above a bottom bar its last is, so it is drawn upside
+    // down there -- the window after the stack's first is always nearest.
+    readonly property bool columnUp: Cfg.position == BarPosition.Bottom
+    function openColumn() {
+        if (btn.stack == 0 || stackMenu.opened) { return }
+        Tasks.unhover(btn.key)
+        if (Cfg.vertical) { stackMenu.popup(0, 0) } else { stackMenu.open() }
+    }
+    // The column's place `slot` (0 by the bar) for the window at `i` of its
+    // rows, and back.
+    function columnSlot(i: int) -> int { return btn.columnUp ? btn.members.count - 1 - i : i }
+    // How far the entry at row `i` steps aside while row `from` is dragged to `to`.
+    function columnShift(i: int, from: int, to: int) -> real {
+        if (from < 0 || to < 0 || i == from) { return 0 }
+        let s = btn.columnSlot(i), sf = btn.columnSlot(from), st = btn.columnSlot(to)
+        if (st > sf && s > sf && s <= st) { return -btn.height }
+        if (st < sf && s >= st && s < sf) { return btn.height }
+        return 0
+    }
+    // The bar's monitor (Screen.name), for Pin / Unpin.
+    property string screen: ""
+    // Its place, for HSHELL_GETMINRECT (a window minimizes into its button),
+    // told whenever it changes: its row moved along the bar (`rowAt`, the
+    // bar's), its size, its place in the row, or its going behind "+N".
+    // (It was told on every clock tick, each second, for every button.)
+    property real   rowAt: 0
+    property bool   inMore: false
+    property real   moreX: 0
+    property real   moreY: 0
+    property real   moreW: 0
+    property real   moreH: 0
+    function tellPlace() {
+        if (btn.inMore) {
+            // The "+N" button's place, in the same bar-window dp.
+            Tasks.placed(btn.key, btn.screen, btn.moreX, btn.moreY, btn.moreW, btn.moreH, Screen.devicePixelRatio)
+            return
+        }
+        // Where it is with the bar in sight: what the bar's content is drawn
+        // off its edge by now (an auto-hide bar going or coming) taken off.
+        let at = area.mapToGlobal(0, 0)
+        Tasks.placed(btn.key, btn.screen, at.x - btn.slideX, at.y - btn.slideY, btn.width, btn.height,
+                     Screen.devicePixelRatio)
+    }
+    // How far the bar's content is drawn from its place in the window now
+    // (bar.dil slideX, slideY): read as a place is told, never a reason to
+    // tell one.
+    property real slideX: 0
+    property real slideY: 0
+    onRowAtChanged: { btn.tellPlace() }
+    onInMoreChanged: { btn.tellPlace() }
+    // A stack's button keeps its delegate as its first window closes (its
+    // key the next one's, src/tasks.cpp g_stackAnchor): its place told under
+    // the new key -- the old one's was dropped with that window.
+    onKeyChanged: { btn.tellPlace() }
+    // No stack any more (its last window but one closed with the column
+    // open): the column goes with it -- left open with no entry, it showed
+    // nothing and stayed "open" until the button's next press.
+    // ...and a button that becomes a stack's under the pointer (an app's
+    // second window combined with it) shows a column from now on, no preview:
+    // the one up, or about to come, goes. Its leaving is the column's to
+    // hear, and the preview stayed up until another button was hovered.
+    onStackChanged: {
+        if (btn.stack == 0) {
+            if (stackMenu.opened) { stackMenu.close() }
+        } else {
+            Tasks.unhover(btn.key)
+        }
+    }
+    onMoreXChanged: { if (btn.inMore) { btn.tellPlace() } }
+    onMoreYChanged: { if (btn.inMore) { btn.tellPlace() } }
+    onWidthChanged: { btn.tellPlace() }
+    onHeightChanged: { btn.tellPlace() }
+    Component.onCompleted: { btn.tellPlace() }
+    // Moved along the row (a button before it came or went): told at once,
+    // not at the next tick -- a window minimized meanwhile flew to the old place.
+    onXChanged: { btn.tellPlace() }
+    onYChanged: { btn.tellPlace() }
+
+    // The button's menu, from a right click or the keyboard (Win+Alt+digit):
+    // a stack button's is the stack's (stackMenuOwn); a window's is the
+    // window's (winMenu, windowmenu.dil), "Break the stack" in it for a
+    // stack's first window.
+    function openWindowMenu() {
+        if (btn.rep) {
+            // Beside a vertical bar, out from a horizontal one.
+            if (Cfg.vertical) { stackMenuOwn.popup(0, 0) } else { stackMenuOwn.open() }
+            return
+        }
+        winMenu.show(btn.key, btn.stack > 0 ? btn.key : "")
+    }
+    // A column entry's menu (right click in the column): the column goes, and
+    // the entry's window's menu opens from the stack's button.
+    function openEntryMenu(entryKey: string) {
+        stackMenu.close()
+        winMenu.show(entryKey, btn.key)
+    }
+    Connections {
+        target: Tasks
+        onMenuAsked: {
+            if (monitor != btn.screen || taskKey != btn.key) { return }
+            if (kind == MenuKind.WindowMenu) { AppsMenu.close(); btn.openWindowMenu() }
+            else if (kind == MenuKind.StackColumn && btn.rep) {
+                // Win+digit on a stack button: its column, as a click opens it.
+                AppsMenu.close()
+                btn.openColumn()
+                btn.columnByClick = true
+            }
+        }
+    }
+
+    // A drag (left button, past 6 px, reorderTaskButtons): the button's face
+    // follows the pointer along the bar (kept within the row: dragMin..dragMax
+    // from its place), told as where its middle is in the holder's
+    // coordinates (the row of buttons); then where it was let go. The bar
+    // moves the button there, and steps the ones it passes aside meanwhile
+    // (`shift`, along the bar).
+    // `pointer`: where the pointer itself is along the bar, in the same
+    // coordinates -- what decides a drop onto another button (stacking): the
+    // button's middle can be half a button away from it.
+    signal dragMoved(real along, real pointer)
+    signal dropped(real along, real pointer)
+    // The press taken away mid-drag (the bar's window lost the focus: DIL
+    // cancels what is held): nothing dropped, the bar's drag state reset.
+    signal dragCanceled()
+    property bool vertical: false   // along y (a left or right bar), else x
+    // Its place in the bar's row (0..), which the bar draws it at: eased to a
+    // new one -- a button before it closed, or opened -- so it slides there
+    // instead of jumping; straight there while `rowPlaceEased` is off (a
+    // drop, bar.dil taskSnap). Its first place is not eased.
+    property real rowPlace: 0
+    property bool rowPlaceEased: true
+    Behavior on rowPlace {
+        enabled: btn.rowPlaceEased
+        NumberAnimation { duration: Cfg.taskButtonAnimationMs.value; easing.type: Easing.OutCubic }
+    }
+    property real shift: 0
+    property real dragMin: -100000
+    property real dragMax: 100000
+    property bool moved: false
+    property real pressAt: 0
+    property real dragDelta: 0
+    property bool leftPress: false
+    property bool dropDone: false   // this press ended in a drop: no click for it
+    // How far the face is drawn from the button's place along the bar.
+    property real offset: btn.moved ? Math.max(btn.dragMin, Math.min(btn.dragMax, btn.dragDelta)) : btn.shift
+    // The one dragged, over its neighbours.
+    z: btn.moved ? 10 : 0
+    function middleAlong() -> real {
+        return (btn.vertical ? btn.y + btn.height / 2 : btn.x + btn.width / 2) + btn.offset
+    }
+
+    // The face drawn inside the clickable height.
+    property real inset: 2
+
+    // Below this width only the icon is shown, centred.
+    property bool iconOnly: width < iconPx + 40
+    property real iconPx: Math.max(16, Math.min(Cfg.appButtonIconSize.value, face.height - 12))
+    property bool dimmed: btn.minimized && Cfg.showMinimizedIndicator && Cfg.minimizedIndicatorType == MinimizedIndicator.Dimmed
+
+    // winzoo's: the window in front filled with the accent, a hovered one with
+    // the hover colour, a 1 px outline round each.
+    Rectangle {
+        id: face
+        x: btn.vertical ? 0 : btn.offset
+        y: btn.inset + (btn.vertical ? btn.offset : 0)
+        width: btn.width
+        height: btn.height - 2 * btn.inset
+        // Corner radius: Default (-1) is the theme's own.
+        radius: (Cfg.buttonOutlineRadius.value < 0 ? Theme.controlRadius : Cfg.buttonOutlineRadius.value)
+        // The window in front wins over hover, a hovered one a shade off the
+        // accent: hover first left a clicked button looking unlit until the
+        // pointer left it -- "a click responds slowly", while it was lit in
+        // ~30 ms (timed in shell.log).
+        color: btn.active ? (area.containsMouse ? (Look.dark ? Dil.lighter(Look.buttonActive, 1.15)
+                                                             : Dil.darker(Look.buttonActive, 1.1))
+                                                : Look.buttonActive)
+             : area.containsMouse ? Look.buttonHover
+             : btn.flashing ? Look.attention
+             : Dil.alpha(Look.buttonBg, Cfg.barButtonAlpha)   // see-through on a translucent bar (barButtonOpacity)
+        // Win+T's choice, or a stack to be: a thicker accent outline -- in the
+        // colour drawn on the accent when the button is the one in front (an
+        // accent outline on its accent face did not show: Win+T with one
+        // window, or back round to the one in front, showed nothing).
+        border.width: btn.chosen || btn.stackTarget ? 2 : 1
+        border.color: btn.chosen || btn.stackTarget ? (btn.active ? Look.onAccent : Theme.accent) : Look.buttonBorder
+
+        // The app's progress (ITaskbarList3), under the icon and the title:
+        // the whole button filled as far as it has come, or a bar along the
+        // bottom (progressBarStyle), in the state's colour (progressfill.dil).
+        ProgressFill {
+            anchors.fill: parent
+            progressState: btn.progressState
+            progress: btn.progress
+            cornerR: face.radius
+            inset: face.border.width
+            active: btn.active
+            live: btn.visible
+        }
+
+        Image {
+            id: img
+            visible: !btn.rep
+            x: btn.iconOnly ? (face.width - width) / 2 : 6
+            anchors.verticalCenter: parent.verticalCenter
+            width: btn.iconPx
+            height: btn.iconPx
+            source: btn.icon
+            sourceSize.width: Math.round(btn.iconPx * Screen.devicePixelRatio)
+            sourceSize.height: Math.round(btn.iconPx * Screen.devicePixelRatio)
+            asynchronous: true
+        }
+
+        Text {
+            id: titleText
+            visible: !btn.iconOnly
+            anchors.left: img.right
+            anchors.leftMargin: 6
+            anchors.right: parent.right
+            anchors.rightMargin: 6
+            anchors.verticalCenter: parent.verticalCenter
+            text: btn.title
+            elide: Text.ElideRight
+            font.pixelSize: Cfg.barFontPx
+            color: btn.active ? Look.onAccent : btn.flashing && !area.containsMouse ? Look.onAttention : Look.text
+        }
+
+        // A stack button's glyph, where the icon is (Segoe's MapLayers: a
+        // stack of sheets).
+        Text {
+            visible: btn.rep
+            x: img.x
+            y: img.y
+            width: img.width
+            height: img.height
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            text: ""
+            font.family: "SegoeIcons"
+            font.pixelSize: Math.round(btn.iconPx * 0.85)
+            color: btn.active ? Look.onAccent : btn.flashing && !area.containsMouse ? Look.onAttention : Look.text
+        }
+
+        // The overlay icon an app set (ITaskbarList3::SetOverlayIcon): a badge on
+        // the icon's bottom-right corner, as Windows' taskbar puts it.
+        Image {
+            visible: btn.overlay != "" && !btn.rep
+            x: img.x + img.width - width * 0.75
+            y: img.y + img.height - height * 0.75
+            width: Math.round(btn.iconPx * 0.55)
+            height: width
+            source: btn.overlay
+            smooth: true
+        }
+
+        // A stack: how many windows it holds, on the icon's top-right corner.
+        Rectangle {
+            visible: btn.stack > 0
+            x: img.x + img.width - width * 0.6
+            y: Math.max(1, img.y - height * 0.4)
+            width: Math.max(height, stackCountText.width + 6)
+            // With the bar's text size (14 and 10 px at its default, 16.3).
+            height: Math.max(12, Math.round(Cfg.barFontPx * 0.86))
+            radius: height / 2
+            // On the accent face of the stack in front: the colours swapped
+            // (an accent badge vanished on it).
+            color: btn.active ? Look.onAccent : Look.accent
+            Text {
+                id: stackCountText
+                anchors.centerIn: parent
+                text: btn.stackCount
+                font.pixelSize: Math.max(9, Math.round(Cfg.barFontPx * 0.61))
+                font.weight: Font.DemiBold
+                color: btn.active ? Look.accent : Look.onAccent
+            }
+        }
+
+        // winzoo's minimized indicator, type 1: the button darkened -- its
+        // colours kept at (100 - dim) % of their brightness, as winzoo multiplies
+        // them: black over it at dim %.
+        Rectangle {
+            visible: btn.dimmed
+            anchors.fill: parent
+            radius: parent.radius
+            color: Look.shade
+            opacity: Cfg.minimizedIndicatorDim.value / 100.0
+        }
+
+        // ...type 0: a small bar in the accent under the button.
+        Rectangle {
+            visible: btn.minimized && Cfg.showMinimizedIndicator && Cfg.minimizedIndicatorType == MinimizedIndicator.Bar
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Cfg.minimizedIndicatorW.value
+            height: Cfg.minimizedIndicatorH.value
+            color: Look.buttonActive
+        }
+    }
+
+    // The whole height, the face's inset included.
+    MouseArea {
+        id: area
+        anchors.fill: parent
+        hoverEnabled: true
+        acceptedButtons: Dil.LeftButton | Dil.MiddleButton | Dil.RightButton
+        // The window's title while the mouse rests on a button that shows only
+        // its icon (a narrow one, a vertical bar without titles) or cuts its
+        // title short ("..."), and no preview says it (showThumbnails off):
+        // nothing named the window, or not all of its title.
+        ToolTip.text: btn.title
+        ToolTip.visible: !Cfg.taskButtonTooltipsOff && containsMouse && (btn.iconOnly || titleText.truncated) && !Cfg.showThumbnails && btn.title != ""
+                         && !btn.moved && !stackMenu.opened
+        ToolTip.delay: Cfg.tooltipDelay.value
+        // The window's thumbnail while the mouse rests here (src/thumbs.cpp);
+        // a stack's column instead, for a stack.
+        onContainsMouseChanged: {
+            if (btn.stack > 0) {
+                if (area.containsMouse) { columnCloseTimer.stop(); columnOpenTimer.start() }
+                else { columnOpenTimer.stop(); columnCloseTimer.start() }
+                return
+            }
+            if (area.containsMouse) { Tasks.hover(btn.key, btn.screen) } else { Tasks.unhover(btn.key) }
+        }
+        onPressed: (mouse) => {
+            Tasks.hideThumbnail()
+            columnOpenTimer.stop()
+            // A first window's button: its press is the window's, the column
+            // goes. (A stack button's click decides about its own column; a
+            // drag of it closes it as the drag starts.)
+            if (stackMenu.opened && !btn.rep) { stackMenu.close() }
+            btn.moved = false
+            btn.dropDone = false
+            btn.pressAt = btn.vertical ? mouse.y : mouse.x
+            btn.leftPress = mouse.button == Dil.LeftButton
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed || !btn.leftPress || !Cfg.reorderTaskButtons) { return }
+            let p = btn.vertical ? mouse.y : mouse.x
+            btn.dragDelta = p - btn.pressAt
+            if (!btn.moved && Math.abs(btn.dragDelta) > 6) {
+                btn.moved = true
+                if (stackMenu.opened) { stackMenu.close() }
+            }
+            if (btn.moved) { btn.dragMoved(btn.middleAlong(), (btn.vertical ? btn.y : btn.x) + p) }
+        }
+        onReleased: (mouse) => {
+            if (btn.moved) {
+                let at = btn.middleAlong()
+                let pointer = (btn.vertical ? btn.y + mouse.y : btn.x + mouse.x)
+                btn.moved = false
+                btn.dragDelta = 0
+                btn.dropDone = true
+                btn.dropped(at, pointer)
+            }
+        }
+        // Cancelled (another window took the front mid-drag): the face goes
+        // back and the bar forgets the drag -- left set, the buttons it had
+        // passed stayed stepped aside until the next drag ended.
+        onCanceled: {
+            let was = btn.moved
+            btn.moved = false
+            btn.dragDelta = 0
+            if (was) { btn.dragCanceled() }
+        }
+        onClicked: (mouse) => {
+            if (btn.moved || btn.dropDone) { return }
+            if (mouse.button == Dil.MiddleButton) {
+                // (A stack button is no window to close.)
+                if (!btn.rep && Cfg.middleClickClose == MiddleClick.CloseWindow) {
+                    Tasks.close(btn.key)
+                } else if (!btn.rep && Cfg.middleClickClose == MiddleClick.NewInstance) {
+                    Tasks.launchNew(btn.key, btn.screen)
+                }
+            } else if (mouse.button == Dil.RightButton) {
+                btn.openWindowMenu()
+            } else if (!btn.rep && Cfg.shiftClickNewInstance && Tasks.shiftHeld()) {
+                // Shift+click: another instance of its app (a stack
+                // button stands for no one app).
+                Tasks.launchNew(btn.key, btn.screen)
+            } else if (btn.rep) {
+                // A stack button: the column, opened or closed.
+                if (stackMenu.opened && btn.columnByClick) {
+                    stackMenu.close()
+                } else {
+                    // Opened by a click (not by hovering): the apps menu goes.
+                    AppsMenu.close()
+                    btn.openColumn()
+                    btn.columnByClick = true
+                }
+            } else {
+                Tasks.activate(btn.key)
+            }
+        }
+    }
+
+    // A window's menu: this button's window, or a column entry's (windowmenu.dil).
+    WindowMenu {
+        id: winMenu
+        anchors.fill: parent
+        screen: btn.screen
+    }
+
+    // A stack button's own menu (the user's order): it stands for
+    // no one window -- each window's menu is its column entry's right click.
+    Menu {
+        id: stackMenuOwn
+        anchorGap: Cfg.menuGap.value
+        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+        topMargin: 0
+        bottomMargin: 0
+        MenuItem {
+            text: dTr("Pop first")
+            onTriggered: { Tasks.stackPop(btn.key, true) }
+        }
+        MenuItem {
+            text: dTr("Open all")
+            onTriggered: { Tasks.stackOpenAll(btn.key) }
+        }
+        MenuItem {
+            text: dTr("Hide all")
+            onTriggered: { Tasks.stackHideAll(btn.key) }
+        }
+        MenuItem {
+            text: dTr("Pop last")
+            onTriggered: { Tasks.stackPop(btn.key, false) }
+        }
+        // Closing them all is asked first (closeAllAsk).
+        MenuItem {
+            text: dTr("Close all...")
+            onTriggered: { btn.askCloseAll() }
+        }
+        MenuSeparator {}
+        // Its windows spread on the bar where it was, in its order.
+        MenuItem {
+            text: dTr("Break the stack")
+            onTriggered: { Tasks.breakStack(btn.key) }
+        }
+    }
+
+    // "Close all..." asked: from the same button, the question and the answer
+    // as a menu -- the bar's own way of asking, no window of its own.
+    function askCloseAll() {
+        if (Cfg.vertical) { closeAllAsk.popup(0, 0) } else { closeAllAsk.open() }
+    }
+    Menu {
+        id: closeAllAsk
+        anchorGap: Cfg.menuGap.value
+        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+        topMargin: 0
+        bottomMargin: 0
+        MenuItem {
+            enabled: false
+            text: dTr("Close the stack's %1 windows?").arg(btn.stackCount)
+        }
+        MenuItem {
+            text: dTr("Close all")
+            onTriggered: { Tasks.stackCloseAll(btn.key) }
+        }
+        MenuItem {
+            text: dTr("Cancel")
+        }
+    }
+
+    // A stack's column: shown a moment after the pointer comes onto its
+    // button, gone a moment after it has left both the button and the column
+    // (and no entry is being dragged).
+    Timer {
+        id: columnOpenTimer
+        interval: Cfg.stackOpenDelay.value
+        repeat: false
+        onTriggered: { if (area.containsMouse && !btn.moved) { btn.openColumn() } }
+    }
+    Timer {
+        id: columnCloseTimer
+        interval: Cfg.stackCloseDelay.value
+        repeat: false
+        // Off the button: closed once the pointer is on neither the button
+        // nor the column. Where the pointer is, not the entries' hover: that
+        // reached them late or never, and the column closed under the pointer
+        // (traced). Looked at again while the pointer stays on the
+        // column (only while it is open).
+        onTriggered: {
+            if (area.containsMouse || !stackMenu.opened) { return }
+            if (btn.columnHoverKey != "" || btn.columnDragFrom >= 0 || Tasks.pointerOnOwnPopup()) {
+                columnCloseTimer.start()
+                return
+            }
+            stackMenu.close()
+        }
+    }
+
+    // The stack's other windows, glued to the bar: no gap, no rounding, no
+    // shadow, the bar's own colour, each entry as tall as the bar and as wide
+    // as this button -- the button grown out of the bar.
+    Menu {
+        id: stackMenu
+        anchorGap: 0
+        padding: 0
+        topMargin: 0
+        bottomMargin: 0
+        leftMargin: Cfg.position == BarPosition.Left ? 0 : -1
+        rightMargin: Cfg.position == BarPosition.Right ? 0 : -1
+        menuWidth: btn.width
+        color: Look.barBg
+        cornerRadius: 0
+        Material.elevation: 0
+        // Part of the bar: there at once, no menu's grow-in.
+        enterDuration: 0
+        exitDuration: 0
+        enterScale: 1
+        // Closed by Escape, by the pointer leaving (columnCloseTimer), a
+        // click of an entry or of a stack button -- never by a press outside
+        // it: a press on its own button was spent closing it (DIL's Menu.open
+        // swallows its anchor's press), and the click was lost.
+        closePolicy: 16
+        onClosed: {
+            // Closed under the pointer (Escape, the stack gone): the entry
+            // it was on need not say it left, and its preview stayed up
+            // beside a column no longer there.
+            if (btn.columnHoverKey != "") { Tasks.unhover(btn.columnHoverKey) }
+            btn.columnByClick = false
+            btn.columnHoverKey = ""
+            btn.columnDragFrom = -1
+            btn.columnDragTo = -1
+        }
+
+        Item {
+            id: column
+            width: btn.width
+            height: btn.members.count * btn.height
+            Repeater {
+                model: btn.members
+                delegate: StackItem {
+                    screen: btn.screen
+                    width: btn.width
+                    height: btn.height
+                    y: btn.columnSlot(index) * btn.height
+                    shift: btn.columnShift(index, btn.columnDragFrom, btn.columnDragTo)
+                    onHoveredChanged: {
+                        if (hovered) {
+                            btn.columnHoverKey = model.key
+                            columnCloseTimer.stop()
+                        } else if (btn.columnHoverKey == model.key) {
+                            btn.columnHoverKey = ""
+                            columnCloseTimer.start()
+                        }
+                    }
+                    onUsed: { stackMenu.close() }
+                    onMenuAsked: { btn.openEntryMenu(model.key) }
+                    onDragCanceled: {
+                        btn.columnDragFrom = -1
+                        btn.columnDragTo = -1
+                    }
+                    // Where its middle is along the column: the row it would
+                    // take there (slot 0 by the bar).
+                    onDragMoved: (along) => {
+                        btn.columnDragFrom = index
+                        let slot = Math.max(0, Math.min(btn.members.count - 1, Math.floor(along / btn.height)))
+                        btn.columnDragTo = btn.columnSlot(slot)
+                    }
+                    onDropped: (along, outside) => {
+                        let inside = !outside && along >= 0 && along < column.height
+                        let to = btn.columnDragTo
+                        btn.columnDragFrom = -1
+                        btn.columnDragTo = -1
+                        if (inside) {
+                            // Row `to` of the column is place to + 1 of the
+                            // stack: its first is the bar's button -- or, a
+                            // stack button's column holding them all, place `to`.
+                            if (to != index && to >= 0) { Tasks.stackMove(model.key, btn.rep ? to : to + 1) }
+                        } else {
+                            // Out of the column: onto the stack's own button
+                            // (its first), or out of the stack where let go.
+                            Tasks.stackDrop(model.key, btn.screen)
+                        }
+                        stackMenu.close()
+                    }
+                }
+            }
+        }
+    }
+}

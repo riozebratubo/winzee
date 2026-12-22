@@ -1,0 +1,8 @@
+{
+  "version": "1.3.0",
+  "dil": "local",
+  "platforms": ["windows"],
+  "name": "Winzee",
+  "id": "winzee",
+  "description": "Winzee: the Explorer side, the shell and Setup, as the package Setup installs from"
+}

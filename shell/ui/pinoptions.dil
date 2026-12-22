@@ -1,0 +1,195 @@
+// A pinned app's Options window (its menu's "Options...", src/pins.cpp
+// ask_options): shown each time Pins.optionsAsked says so, titled with the
+// app's name. Two options. "Open in": the folder the app starts in; left
+// empty, it starts in its own (its program's folder, or a shortcut's Start
+// in), which the empty field shows. "Window": where its window goes when it
+// starts from the pin -- as the app places it (the first choice, the launch
+// as it always was), maximized, one half of the monitor, or snapped by
+// Windows to a half (right or left first; a second window the other). OK or Enter saves
+// through Pins.optionsAnswered; Cancel, Escape or closing the window drops it.
+
+import "globals.dil"
+import "api_pins.dil"
+import "api_host.dil"
+
+PinOptionsWindow : Window {
+    id: opts
+
+    title: opts.askTitle
+    width: 520
+    height: 300
+    minimumWidth: 400
+    // Tall enough for its texts at the text size set (fit()).
+    minimumHeight: fields.y + fields.height + 20 + buttons.height + 14
+    color: Theme.pageColor
+
+    property bool answered: false
+
+    // The ask open now (Pins.optionsAsked): its ticket, passed back with the
+    // answer, and what it said that comes later or the window reads (its
+    // title, the folder it starts in by default, whether it starts in one).
+    // The saved folder and place are written to the controls by begin().
+    property int    askTicket: 0
+    property string askTitle: ""
+    property string askDefault: ""
+    property bool   askCanOpenIn: true
+    Connections {
+        target: Pins
+        onOptionsAsked: { opts.begin(ticket, heading, savedDir, savedPlace, defaultDir, canOpenIn) }
+        // Learned after the ask (src/pins.cpp ask_options' worker).
+        onOptionsFolderLearned: {
+            if (ticket != opts.askTicket) { return }
+            opts.askDefault = defaultDir
+            opts.askCanOpenIn = canOpenIn
+        }
+        // A folder picked with Browse.
+        onOpenInBrowsed: {
+            if (ticket != opts.askTicket) { return }
+            openIn.text = dir
+            openIn.forceActiveFocus()
+        }
+    }
+
+    // Shown: the saved folder filled in, ready to type over -- or, for an app
+    // that starts in no folder (its field disabled), the keyboard on the
+    // Window drop-down: a disabled field took none, and Enter and Escape did
+    // nothing.
+    function begin(ticket: int, heading: string, savedDir: string, savedPlace: int, dflt: string, can: bool) {
+        opts.answered = false
+        opts.askTicket = ticket
+        opts.askTitle = heading
+        opts.askDefault = dflt
+        opts.askCanOpenIn = can
+        Host.darkTitles(Look.dark)
+        opts.show()
+        opts.raise()
+        opts.requestActivate()
+        openIn.text = savedDir
+        place.currentIndex = savedPlace
+        opts.fit()
+        if (can) {
+            openIn.selectAll()
+            openIn.forceActiveFocus()
+        } else {
+            place.forceActiveFocus()
+        }
+    }
+    // Learned after begin(): the field disabled under the keyboard, which
+    // goes to the drop-down.
+    onAskCanOpenInChanged: { if (!opts.askCanOpenIn) { place.forceActiveFocus() } }
+
+    // Tall enough for its texts at the text size set (Cfg.fontPx, up to
+    // 28 px): placed at fixed heights they ran into each other from ~20 px.
+    // A window the user made taller is kept so.
+    // minimumHeight follows the fields (a binding: while it is up, a taller
+    // help text grows the window -- the host keeps it within its limits);
+    // the height only grows, and only as it is shown: a height worked out
+    // while it was hidden is never held for the run (it once was, from a
+    // window laid out at no size).
+    function fit() {
+        if (opts.height < opts.minimumHeight) { opts.height = opts.minimumHeight }
+    }
+    function finish(ok: bool) {
+        opts.answered = true
+        Pins.optionsAnswered(opts.askTicket, ok, openIn.text, place.currentIndex)
+        opts.hide()
+    }
+    // Closed from its title bar: as Cancel.
+    onClosing: (close) => {
+        if (!opts.answered) {
+            opts.answered = true
+            Pins.optionsAnswered(opts.askTicket, false, "", 0)
+        }
+    }
+
+    // Escape anywhere: as Cancel (the drop-down, closed, passes it on).
+    Item {
+        anchors.fill: parent
+        Keys.onEscapePressed: { opts.finish(false) }
+
+        // One under the other, each as tall as its text: the window fits them (fit()).
+        Column {
+            id: fields
+            x: 18
+            y: 16
+            width: opts.width - 36
+            spacing: 6
+
+            Text {
+                text: dTr("Open in:")
+                font.pixelSize: Cfg.fontPx
+                color: opts.askCanOpenIn ? Theme.textPrimary : Theme.disabledText
+            }
+            Row {
+                width: fields.width
+                spacing: 10
+                TextField {
+                    id: openIn
+                    width: fields.width - browse.width - 10
+                    enabled: opts.askCanOpenIn
+                    // Where it starts when left empty.
+                    placeholderText: opts.askDefault != "" ? opts.askDefault : dTr("Its own folder")
+                    font.pixelSize: Cfg.fontPx
+                    onAccepted: { opts.finish(true) }
+                    Keys.onEscapePressed: { opts.finish(false) }
+                }
+                Button {
+                    id: browse
+                    text: dTr("Browse...")
+                    enabled: opts.askCanOpenIn
+                    onClicked: { Pins.browseOpenIn(opts.askTicket, openIn.text != "" ? openIn.text : opts.askDefault) }
+                }
+            }
+            Text {
+                width: fields.width
+                wrapMode: Text.WordWrap
+                text: opts.askCanOpenIn
+                    ? dTr("The folder the app starts in. Leave it empty to start in the app's own folder.")
+                    : dTr("This app does not start in a folder (a Store app, a folder or a Windows place).")
+                font.pixelSize: Cfg.fontPx - 1
+                color: Theme.textSecondary
+            }
+
+            Item { width: 1; height: 10 }   // between the two options
+
+            Text {
+                text: dTr("Window:")
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textPrimary
+            }
+            // In src/pins.cpp kPlaces' order. Wider with larger text.
+            ComboBox {
+                id: place
+                width: Math.min(fields.width, 260 + 10 * Math.max(0, Cfg.fontPx - 17))
+                model: [dTr("As the app places it"), dTr("Maximized"), dTr("Left half"), dTr("Right half"),
+                        dTr("Top half"), dTr("Bottom half"), dTr("Snap 1/2, right first"), dTr("Snap 1/2, left first")]
+            }
+            Text {
+                width: fields.width
+                wrapMode: Text.WordWrap
+                text: place.currentIndex >= 6
+                    ? dTr("Snapped by Windows once it opens, as Win+Arrow does: the first window takes that half, a second one the other, and the two join a snap group.")
+                    : dTr("Where its window goes when it starts from this pin, on the monitor it opens on. Windows cannot start an app in place, so its window is moved there once it opens.")
+                font.pixelSize: Cfg.fontPx - 1
+                color: Theme.textSecondary
+            }
+        }
+
+        Row {
+            id: buttons
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 14
+            spacing: 10
+            Button {
+                text: dTr("OK")
+                onClicked: { opts.finish(true) }
+            }
+            Button {
+                text: dTr("Cancel")
+                onClicked: { opts.finish(false) }
+            }
+        }
+    }
+}

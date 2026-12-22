@@ -1,0 +1,518 @@
+// winzee.qry -- the shell's whole database, %LOCALAPPDATA%\winzee\winzee.db
+// (SQLite for everything). dilc checks every statement against
+// the migrations when it builds. src/store.cpp opens the file and owns the one
+// connection, on the frame thread; the modules (settings, pins, app index,
+// launches, tray, task order) keep their logic around these statements.
+
+native {
+#include <cstdint>
+#include <string>
+#include <vector>
+namespace wz::db {
+// An entry of the apps menu's index: a Start Menu shortcut, an exe, or a
+// packaged app (aumid set, path "shell:AppsFolder\<aumid>"). `scan` is the
+// pass of AppScanner that last saw it; a pass drops the rows it did not see.
+struct App
+{
+    std::string path;
+    std::string name;
+    std::string folder;     // the Start Menu folder it sits in, "" at the top
+    std::string target;     // what a shortcut points at, "" when not one
+    std::string aumid;      // a packaged app's; or a shortcut's own AppUserModelID, "" none
+    std::string args;       // a shortcut's arguments, "" none: with some it starts its target another way
+    int64_t     mtime = 0;  // the file's last write (FILETIME ticks), 0 for a packaged app
+    int64_t     scan  = 0;
+};
+} // namespace wz::db
+}
+
+Database {
+    id: winzee
+
+    Migration {
+        version: 1
+        sql: "CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS pin(list INTEGER NOT NULL, monitor TEXT NOT NULL, pos INTEGER NOT NULL,
+                                             path TEXT NOT NULL, PRIMARY KEY(list, monitor, path));
+              CREATE TABLE IF NOT EXISTS app(path TEXT PRIMARY KEY, name TEXT NOT NULL, folder TEXT NOT NULL,
+                                             target TEXT NOT NULL, aumid TEXT NOT NULL,
+                                             mtime INTEGER NOT NULL, scan INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS icon(k TEXT PRIMARY KEY, mtime INTEGER NOT NULL, png BLOB NOT NULL,
+                                              used INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS launch(path TEXT PRIMARY KEY, count INTEGER NOT NULL, last INTEGER NOT NULL);
+              CREATE TABLE IF NOT EXISTS tray_order(pos INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE)"
+    }
+
+    // The tray icons put in the overflow (behind the chevron), by the same
+    // "exeName|uID" keys as tray_order.
+    Migration {
+        version: 2
+        sql: "CREATE TABLE IF NOT EXISTS tray_hidden(key TEXT PRIMARY KEY)"
+    }
+
+    // The tray icons switched off in the settings window: shown nowhere,
+    // neither on the bar nor in the overflow.
+    Migration {
+        version: 3
+        sql: "CREATE TABLE IF NOT EXISTS tray_removed(key TEXT PRIMARY KEY)"
+    }
+
+    // The task buttons' order by app (keepAppOrder): where a new window of an
+    // app goes when none of its windows is on the bar.
+    Migration {
+        version: 4
+        sql: "CREATE TABLE IF NOT EXISTS task_order(pos INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE)"
+    }
+
+    // A list's rows keyed by their place, not their path: two pins may be
+    // the same text -- two new groups both called "New group", with no apps
+    // yet -- and with (list, monitor, path) the key, AddPin's INSERT OR IGNORE
+    // dropped the second without a word. Each list's
+    // places numbered again from 0 on the way (they were already).
+    Migration {
+        version: 5
+        sql: "CREATE TABLE pin_by_pos(list INTEGER NOT NULL, monitor TEXT NOT NULL, pos INTEGER NOT NULL,
+                                      path TEXT NOT NULL, PRIMARY KEY(list, monitor, pos));
+              INSERT INTO pin_by_pos(list, monitor, pos, path)
+                  SELECT list, monitor, ROW_NUMBER() OVER (PARTITION BY list, monitor ORDER BY pos, path) - 1, path
+                  FROM pin;
+              DROP TABLE pin;
+              ALTER TABLE pin_by_pos RENAME TO pin"
+    }
+
+    // A pinned app's own options (its menu's "Options..."), by the path it
+    // is pinned as: the same on every bar and inside a group. open_in: the
+    // folder it starts in, "" for its own (its program's folder, or a
+    // shortcut's Start in).
+    Migration {
+        version: 6
+        sql: "CREATE TABLE IF NOT EXISTS pin_option(path TEXT PRIMARY KEY, open_in TEXT NOT NULL)"
+    }
+
+    // A pinned app's window layout (its Options' "Window"): "" as the app
+    // places it, "max" maximized, "left"/"right"/"top"/"bottom" that half of
+    // the monitor's work area, "snap-right"/"snap-left" Windows' own snap,
+    // that half first. A row stays while either option is set.
+    Migration {
+        version: 7
+        sql: "ALTER TABLE pin_option ADD COLUMN place TEXT NOT NULL DEFAULT ''"
+    }
+
+    // A shortcut's arguments (app_scanner.cpp read_link): a window's "Pin"
+    // takes its program's shortcut only when that one starts the program
+    // plainly -- by the target alone, an ONLYOFFICE window was pinned as its
+    // "New document" shortcut (--new:word), a console as whichever of thirteen
+    // shortcuts to cmd.exe came first.
+    Migration {
+        version: 8
+        sql: "ALTER TABLE app ADD COLUMN args TEXT NOT NULL DEFAULT ''"
+    }
+
+    // The icon cache table of version 1, never used: icons are drawn by the
+    // image providers (engine/win_icons.cpp) and kept in memory only.
+    // Dropped, with its statements.
+    Migration {
+        version: 9
+        sql: "DROP TABLE IF EXISTS icon"
+    }
+
+    // How much each path is used, as a score that each launch adds 1 to and
+    // that halves every two weeks (store.h launch_score_now), as it was at
+    // `last`. Started at the count each path had: its use as of its last launch.
+    Migration {
+        version: 10
+        sql: "ALTER TABLE launch ADD COLUMN score REAL NOT NULL DEFAULT 0;
+              UPDATE launch SET score = count"
+    }
+
+    // What was picked for what was typed in the apps menu's search
+    // (apps.cpp): `k` the query as the search folds it, a line feed, the
+    // path picked; its score as the launches' (each pick adds 1, halving
+    // every two weeks), as it was at `last` (Unix seconds).
+    Migration {
+        version: 11
+        sql: "CREATE TABLE IF NOT EXISTS pick(k TEXT PRIMARY KEY, score REAL NOT NULL, last INTEGER NOT NULL)"
+    }
+}
+
+// What has been changed from the defaults (src/settings.cpp's table): a value
+// as text, read by its kind there. A setting back at its default has no row.
+Settings {
+    table: "setting"
+
+    AllSettings {
+        query: "SELECT key, value FROM {{table}}"
+        returns: map string -> string
+    }
+
+    SetSetting {
+        property string key
+        property string value
+        require key != "" "a setting needs a key"
+        query: "INSERT INTO {{table}}(key, value) VALUES ({key}, {value})
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        returns: changes
+    }
+
+    ResetSetting {
+        property string key
+        query: "DELETE FROM {{table}} WHERE key = {key}"
+        returns: changes
+    }
+
+    ResetAllSettings {
+        kind: delete
+        where all
+    }
+}
+
+// The shell's own facts about itself: "winzoo.imported", ...
+Meta {
+    table: "meta"
+
+    // Read whole (a handful of rows): a fact that is not there is then told
+    // from a read that failed (store.cpp meta).
+    AllMeta {
+        query: "SELECT k, v FROM {{table}}"
+        returns: map string -> string
+    }
+
+    SetMeta {
+        property string k
+        property string v
+        query: "INSERT INTO {{table}}(k, v) VALUES ({k}, {v}) ON CONFLICT(k) DO UPDATE SET v = excluded.v"
+        returns: changes
+    }
+}
+
+// Pinned apps, in order. list 0: the bar's, 1: the top of the apps menu.
+// monitor: the display's name ("DISPLAY1") for a per-monitor list, "" for the
+// list every monitor shares (winzoo's pinnedAppsPerMonitor off).
+Pins {
+    table: "pin"
+
+    PinsOf {
+        property int    list
+        property string monitor
+        query: "SELECT path FROM {{table}} WHERE list = {list} AND monitor = {monitor} ORDER BY pos"
+        returns: list string
+    }
+
+    // The monitors with a list of their own.
+    PinMonitors {
+        property int list
+        query: "SELECT DISTINCT monitor FROM {{table}} WHERE list = {list} AND monitor <> '' ORDER BY monitor"
+        returns: list string
+    }
+
+    // A list is written whole: cleared, then each path at its place.
+    ClearPins {
+        property int    list
+        property string monitor
+        query: "DELETE FROM {{table}} WHERE list = {list} AND monitor = {monitor}"
+        returns: changes
+    }
+
+    AddPin {
+        property int    list
+        property string monitor
+        property int    pos
+        property string path
+        query: "INSERT INTO {{table}}(list, monitor, pos, path) VALUES ({list}, {monitor}, {pos}, {path})"
+        returns: changes
+    }
+}
+
+// A pinned app's options, by its pinned path (store.cpp keeps them read).
+PinOptions {
+    table: "pin_option"
+
+    AllPinOpenIn {
+        query: "SELECT path, open_in FROM {{table}} WHERE open_in <> ''"
+        returns: map string -> string
+    }
+
+    SetPinOpenIn {
+        property string path
+        property string open_in
+        require path != "" "an option needs the pin's path"
+        query: "INSERT INTO {{table}}(path, open_in) VALUES ({path}, {open_in})
+                ON CONFLICT(path) DO UPDATE SET open_in = excluded.open_in"
+        returns: changes
+    }
+
+    AllPinPlace {
+        query: "SELECT path, place FROM {{table}} WHERE place <> ''"
+        returns: map string -> string
+    }
+
+    SetPinPlace {
+        property string path
+        property string place
+        require path != "" "an option needs the pin's path"
+        query: "INSERT INTO {{table}}(path, open_in, place) VALUES ({path}, '', {place})
+                ON CONFLICT(path) DO UPDATE SET place = excluded.place"
+        returns: changes
+    }
+
+    // Every pin's one option taken off at once (a backup's import writes
+    // them whole), the other kept.
+    ClearPinOpenIns {
+        query: "UPDATE {{table}} SET open_in = ''"
+        returns: changes
+    }
+
+    ClearPinPlaces {
+        query: "UPDATE {{table}} SET place = ''"
+        returns: changes
+    }
+
+    // The rows with no option left.
+    DropEmptyPinOptions {
+        query: "DELETE FROM {{table}} WHERE open_in = '' AND place = ''"
+        returns: changes
+    }
+}
+
+// The apps menu's index (AppScanner + shell:AppsFolder fill it).
+Apps {
+    table:  "app"
+    entity: native "wz::db::App"
+
+    AllApps {
+        query: "SELECT path, name, folder, target, aumid, args, mtime, scan FROM {{table}} ORDER BY name COLLATE NOCASE"
+        returns: list
+    }
+
+    PutApp {
+        kind: upsert
+        instance: app
+    }
+
+    // An app a scan did not see any more (apps.cpp writes only what changed).
+    DropApp {
+        property string path
+        query: "DELETE FROM {{table}} WHERE path = {path}"
+        returns: changes
+    }
+}
+
+// What the user picked for what they typed in the apps menu's search: the
+// usual pick of a query comes first (apps.cpp).
+Picks {
+    table: "pick"
+
+    // `score`: the pick's score decayed to `at`, plus this one (store.cpp).
+    // `known` 0: the score before was not read (NoteLaunch says why).
+    NotePick {
+        property string k
+        property int    at
+        property real   score
+        property int    known
+        query: "INSERT INTO {{table}}(k, score, last) VALUES ({k}, {score}, {at})
+                ON CONFLICT(k) DO UPDATE SET last = excluded.last,
+                    score = CASE WHEN {known} <> 0 THEN excluded.score ELSE score + 1 END"
+        returns: changes
+    }
+
+    PickScoreOf {
+        property string k
+        query: "SELECT score FROM {{table}} WHERE k = {k}"
+        returns: scalar real
+    }
+
+    PickLastOf {
+        property string k
+        query: "SELECT last FROM {{table}} WHERE k = {k}"
+        returns: scalar int
+    }
+
+    PickScores {
+        query: "SELECT k, score FROM {{table}}"
+        returns: map string -> real
+    }
+
+    PickTimes {
+        query: "SELECT k, last FROM {{table}}"
+        returns: map string -> int
+    }
+
+    // Every pick forgotten (a backup read in: its own put in their place).
+    ClearPicks {
+        kind: delete
+        where all
+    }
+
+    // Picks last made before `at` (Unix seconds) forgotten, with the old launches.
+    DropPicksBefore {
+        property int at
+        query: "DELETE FROM {{table}} WHERE last < {at}"
+        returns: changes
+    }
+}
+
+// How often and how lately each app was started from winzee: the apps menu's
+// search ranks by it.
+Launches {
+    table: "launch"
+
+    // `score`: the path's score decayed to `at`, plus this launch (store.cpp).
+    // `known` 0: there is no score before, or it could not be read. The row
+    // itself tells the two apart: none, it starts at `score` (1); one that is
+    // there all the same keeps its score and this launch is added -- written
+    // over, a read that failed once started an app's history again at 1.
+    NoteLaunch {
+        property string path
+        property int    at
+        property real   score
+        property int    known
+        query: "INSERT INTO {{table}}(path, count, last, score) VALUES ({path}, 1, {at}, {score})
+                ON CONFLICT(path) DO UPDATE SET count = count + 1, last = excluded.last,
+                    score = CASE WHEN {known} <> 0 THEN excluded.score ELSE score + 1 END"
+        returns: changes
+    }
+
+    // One path's score, as of its last launch (0: never started).
+    LaunchScoreOf {
+        property string path
+        query: "SELECT score FROM {{table}} WHERE path = {path}"
+        returns: scalar real
+    }
+
+    // ...and when that was (Unix seconds).
+    LaunchLastOf {
+        property string path
+        query: "SELECT last FROM {{table}} WHERE path = {path}"
+        returns: scalar int
+    }
+
+    LaunchScores {
+        query: "SELECT path, score FROM {{table}}"
+        returns: map string -> real
+    }
+
+    LaunchCounts {
+        query: "SELECT path, count FROM {{table}}"
+        returns: map string -> int
+    }
+
+    // When each was last started (Unix seconds): the search ranks what was
+    // used lately above what was used long ago.
+    LaunchTimes {
+        query: "SELECT path, last FROM {{table}}"
+        returns: map string -> int
+    }
+
+    // What was last started before `at` (Unix seconds) forgotten: the table
+    // kept every path ever started, for good (store.cpp drop_old_launches).
+    DropLaunchesBefore {
+        property int at
+        query: "DELETE FROM {{table}} WHERE last < {at}"
+        returns: changes
+    }
+
+    // The whole history replaced (a settings backup's import, src/backup.cpp).
+    ClearLaunches {
+        kind: delete
+        where all
+    }
+
+    PutLaunch {
+        property string path
+        property int    count
+        property int    at
+        property real   score
+        require path != "" "a launch needs its path"
+        query: "INSERT INTO {{table}}(path, count, last, score) VALUES ({path}, {count}, {at}, {score})
+                ON CONFLICT(path) DO UPDATE SET count = excluded.count, last = excluded.last, score = excluded.score"
+        returns: changes
+    }
+}
+
+// The tray icons in the overflow (Winzee's own choice): keys "exeName|uID".
+TrayHidden {
+    table: "tray_hidden"
+
+    TrayHiddenAll {
+        query: "SELECT key FROM {{table}} ORDER BY key"
+        returns: list string
+    }
+
+    ClearTrayHidden {
+        kind: delete
+        where all
+    }
+
+    AddTrayHidden {
+        property string key
+        query: "INSERT OR IGNORE INTO {{table}}(key) VALUES ({key})"
+        returns: changes
+    }
+}
+
+// The tray icons switched off (shown nowhere): keys "exeName|uID".
+TrayRemoved {
+    table: "tray_removed"
+
+    TrayRemovedAll {
+        query: "SELECT key FROM {{table}} ORDER BY key"
+        returns: list string
+    }
+
+    ClearTrayRemoved {
+        kind: delete
+        where all
+    }
+
+    AddTrayRemoved {
+        property string key
+        query: "INSERT OR IGNORE INTO {{table}}(key) VALUES ({key})"
+        returns: changes
+    }
+}
+
+// The tray icons' order (winzoo's trayIconOrder): keys "exeName|uID".
+TrayOrder {
+    table: "tray_order"
+
+    TrayOrderAll {
+        query: "SELECT key FROM {{table}} ORDER BY pos"
+        returns: list string
+    }
+
+    ClearTrayOrder {
+        kind: delete
+        where all
+    }
+
+    AddTrayOrder {
+        property int    pos
+        property string key
+        query: "INSERT OR IGNORE INTO {{table}}(pos, key) VALUES ({pos}, {key})"
+        returns: changes
+    }
+}
+
+// The apps' order on the task buttons, as the user last dragged them: keys
+// are an app's AppUserModelID, else its exe's path in lower case.
+TaskOrder {
+    table: "task_order"
+
+    TaskOrderAll {
+        query: "SELECT key FROM {{table}} ORDER BY pos"
+        returns: list string
+    }
+
+    ClearTaskOrder {
+        kind: delete
+        where all
+    }
+
+    AddTaskOrder {
+        property int    pos
+        property string key
+        query: "INSERT OR IGNORE INTO {{table}}(pos, key) VALUES ({pos}, {key})"
+        returns: changes
+    }
+}

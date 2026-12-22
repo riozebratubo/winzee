@@ -1,0 +1,541 @@
+// The settings window, as Filo's: categories at the left,
+// or with something typed in the search box every setting that holds it,
+// drawn from one table (src/settings_ui.cpp). A change applies at once,
+// everywhere, and is saved in winzee.db.
+
+native {
+#include "src/settings_ui.h"
+#include "src/tray.h"
+}
+
+import "globals.dil"
+import "searchclear.dil"
+import "api_settings.dil"
+import "api_tray.dil"
+
+SettingsWindow : Window {
+    id: sw
+
+    property model<SettingRow> rows bind "wz::settings_ui::rows()"
+    property list<string>      cats: SettingsUi.categories()
+    property string            category: "Taskbar"
+    readonly property bool     onAbout: sw.category == "About" && find.text == ""
+    // The Reset page: every setting back to Winzee's start, on a page of its own
+    // (a button under the categories read as resetting the page in view).
+    readonly property bool     onReset: sw.category == "Reset" && find.text == ""
+    // The Backup page: the whole setup to a file and back (src/backup.cpp).
+    readonly property bool     onBackup: sw.category == "Backup" && find.text == ""
+    // The tray page: its icons listed above its settings (src/tray.cpp).
+    readonly property bool     onTray: sw.category == "Tray and clock" && find.text == ""
+    property model<TrayPickRow> trayPick bind "wz::tray::pick_rows()"
+
+    title: dTr("Winzee settings")   // src/settings_ui.cpp finds it by this, through tr()
+    width: 880
+    height: 640
+    minimumWidth: 640
+    minimumHeight: 420
+    color: Theme.pageColor
+
+    // The rows' columns: the label and hint at the left, the control's box at the right.
+    readonly property real rowW: list.width - 16
+    readonly property real ctlBoxW: 260
+    readonly property real ctlBoxX: sw.rowW - sw.ctlBoxW - 10
+
+    function pick(name: string) {
+        sw.category = name
+        find.text = ""
+        SettingsUi.showCategory(name)
+    }
+
+    // ---- the categories
+    Rectangle {
+        id: side
+        x: 0
+        y: 0
+        width: 200
+        height: parent.height
+        color: Theme.subtleFillSecondary
+
+        TextField {
+            id: find
+            x: 10
+            y: 12
+            width: side.width - 20
+            placeholderText: dTr("Find a setting")
+            rightPadding: 32   // room for the clear button
+            onTextChanged: { SettingsUi.search(find.text) }
+            // Escape on a search clears it, as the apps menu's does.
+            Keys.onEscapePressed: { find.text = "" }
+
+            // The clear button, inside the box at its right end (searchclear.dil).
+            SearchClearButton {
+                visible: find.text != ""
+                anchors.right: parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                onClicked: {
+                    find.text = ""
+                    find.forceActiveFocus()
+                }
+            }
+        }
+
+        // Scrolled when the window is too short for every category (the
+        // Shortcuts page made eleven: past the minimum height's room).
+        Flickable {
+            id: catScroll
+            x: 6
+            y: find.y + find.height + 12
+            width: side.width - 12
+            height: side.height - y - 8
+            clip: true
+            flickableDirection: Flickable.VerticalFlick
+            contentHeight: catColumn.height
+            ScrollBar.vertical: ScrollBar {}
+
+            Column {
+                id: catColumn
+                width: catScroll.width
+                spacing: 2
+
+                Repeater {
+                    model: sw.cats
+                    delegate: Rectangle {
+                        width: parent.width
+                        height: 34
+                        radius: 4
+                        color: sw.category == modelData && find.text == "" ? Theme.subtleFillTertiary
+                             : catArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+                        // The category in use: an accent mark at its left, as Windows' Settings.
+                        Rectangle {
+                            visible: sw.category == modelData && find.text == ""
+                            x: 0
+                            width: 3
+                            height: 16
+                            radius: 2
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: Theme.accent
+                        }
+                        Text {
+                            x: 14
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: SettingsUi.trText(modelData)   // modelData stays the key sw.category compares
+                            font.pixelSize: Cfg.fontPx + 1
+                            color: Theme.textPrimary
+                        }
+                        MouseArea {
+                            id: catArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            onClicked: { sw.pick(modelData) }
+                        }
+                    }
+                }
+            }
+        }
+
+    }
+
+    Dialog {
+        id: resetAsk
+        title: dTr("Reset every setting?")
+        modal: true
+        standardButtons: Dialog.Yes | Dialog.No
+        anchors.centerIn: parent
+        Text {
+            width: 340
+            wrapMode: Text.WordWrap
+            text: dTr("Every setting goes back to Winzee's default. Pinned apps stay.")
+            color: Theme.textPrimary
+        }
+        onAccepted: { SettingsUi.resetAll() }
+    }
+
+    Dialog {
+        id: importAsk
+        title: dTr("Import a backup?")
+        modal: true
+        standardButtons: Dialog.Yes | Dialog.No
+        anchors.centerIn: parent
+        Text {
+            width: 340
+            wrapMode: Text.WordWrap
+            text: dTr("Your settings, pinned apps and their options, the tray's icons, the task buttons' order and the apps launch history are replaced by the file's, and so are Winzee's Explorer options and Windows' Force close setting (Explorer's take effect when it next starts). Export first to keep them.")
+            color: Theme.textPrimary
+        }
+        onAccepted: { SettingsUi.importSettings() }
+    }
+
+    // ---- the settings
+    Item {
+        x: side.width
+        y: 0
+        width: parent.width - side.width
+        height: parent.height
+
+        Text {
+            id: heading
+            x: 18
+            y: 14
+            // Translated as the categories' list shows it (sw.category stays its key).
+            text: find.text != "" ? dTr("Found") : SettingsUi.trText(sw.category)
+            font.pixelSize: Cfg.fontPx + 9
+            font.weight: Font.DemiBold
+            color: Theme.textPrimary
+        }
+
+        ListView {
+            id: list
+            visible: !sw.onAbout && !sw.onReset && !sw.onBackup
+            x: 8
+            y: heading.y + heading.height + 10
+            width: parent.width - 16
+            height: parent.height - y - 8
+            clip: true
+            model: sw.rows
+            reuseItems: true
+            ScrollBar.vertical: ScrollBar {}
+
+            // The tray page's own section, above its settings: which icons are
+            // on the bar and which in the overflow (their order is set by
+            // dragging them on the bar).
+            header: Column {
+                width: sw.rowW
+                visible: sw.onTray
+                // Its height worked out (a header's own can't be read): the
+                // title and the hint as they are laid out -- the hint wraps to
+                // three lines or more in a narrow window or with larger text,
+                // which a fixed 88 (two lines) let run into the icons' rows --
+                // the gap, 44 per icon, the spacing between them, and room
+                // under the last.
+                height: sw.onTray ? trayTitle.height + trayHint.height + 6 + sw.trayPick.count * 44
+                                    + 2 * (sw.trayPick.count + 2) + 20
+                                  : 0
+                spacing: 2
+
+                Text {
+                    id: trayTitle
+                    x: 10
+                    text: dTr("Icons on the bar")
+                    font.pixelSize: Cfg.fontPx + 1
+                    font.weight: Font.DemiBold
+                    color: Theme.textPrimary
+                }
+                Text {
+                    id: trayHint
+                    x: 10
+                    width: sw.rowW - 20
+                    wrapMode: Text.WordWrap
+                    text: dTr("Where each icon goes: on the bar, in the overflow (behind the chevron), or nowhere. Drag icons on the bar to order them; onto the chevron and out of its popup works too.")
+                    font.pixelSize: Cfg.fontPx - 2
+                    color: Theme.textSecondary
+                }
+                Item { width: 1; height: 6 }
+                Repeater {
+                    model: sw.trayPick
+                    delegate: Item {
+                        id: pickRow
+                        width: sw.rowW
+                        height: 44
+                        // Where it is now: written back into the choice when it
+                        // changes elsewhere (dragged on the bar), since a choice
+                        // the user made has dropped its binding.
+                        readonly property int place: model.removed ? 2 : (model.inOverflow ? 1 : 0)
+                        onPlaceChanged: { pickPlace.currentIndex = pickRow.place }
+                        Image {
+                            id: pickIcon
+                            x: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20
+                            height: 20
+                            source: model.icon
+                            smooth: true
+                            // Off the frame thread: a program's icon waits on
+                            // the shell's one-at-a-time icon lock (traybutton.dil).
+                            asynchronous: true
+                        }
+                        Text {
+                            anchors.left: pickIcon.right
+                            anchors.leftMargin: 12
+                            anchors.right: pickPlace.left
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: model.name
+                            elide: Text.ElideRight
+                            font.pixelSize: Cfg.fontPx
+                            color: Theme.textPrimary
+                        }
+                        // Show, in the overflow, or not at all: three buttons glued
+                        // into one (DIL's SegmentedButton).
+                        SegmentedButton {
+                            id: pickPlace
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            segmentWidth: 96
+                            fontSize: Cfg.fontPx - 1
+                            options: [dTr("Show"), dTr("Overflow"), dTr("Don't show")]
+                            currentIndex: pickRow.place
+                            onActivated: (index) => { Tray.setPlace(model.key, index) }
+                        }
+                    }
+                }
+            }
+
+            delegate: Item {
+                id: srow
+                width: sw.rowW
+                height: Math.max(56, hintText.y + hintText.height + 10)
+                opacity: model.live ? 1.0 : 0.55
+
+                // A control the user changed has replaced its binding with its own
+                // value: the setting's is written into it again when it changes
+                // elsewhere (a reset), as Filo's settings window does.
+                readonly property bool   modelOn: model.on
+                readonly property int    modelNum: model.num
+                readonly property string modelText: model.text
+                // A colour row's "#RRGGBB" (the others': black, unseen).
+                readonly property string colourText: model.kind == SettingKind.ColourEntry ? model.text : "#000000"
+                onModelOnChanged: { if onSwitch.checked != model.on { onSwitch.checked = model.on } }
+                onModelNumChanged: {
+                    if choice.currentIndex != model.num { choice.currentIndex = model.num }
+                    if !spin.visualFocus && spin.value != model.num { spin.value = model.num }
+                }
+                // ...and a colour's: a pick writes the palette's selectedColor,
+                // dropping its binding -- the colour picked stayed on the button
+                // after a reset, and on a reused row another setting's showed
+                // (Filo's settings window resyncs it the same way).
+                onModelTextChanged: {
+                    if !field.activeFocus && field.text != model.text { field.text = model.text }
+                    pal.selectedColor = Dil.color(srow.colourText)
+                }
+
+                Rectangle {
+                    y: parent.height - 1
+                    width: sw.rowW
+                    height: 1
+                    color: Theme.dividerStroke
+                }
+                Text {
+                    id: labelText
+                    x: model.sub ? 34 : 10
+                    y: 10
+                    width: sw.ctlBoxX - x - 10
+                    text: model.label
+                    elide: Text.ElideRight
+                    font.pixelSize: Cfg.fontPx + 1
+                    color: Theme.textPrimary
+                }
+                Text {
+                    id: hintText
+                    x: labelText.x
+                    y: labelText.y + labelText.height + 3
+                    width: labelText.width
+                    visible: model.hint != ""
+                    text: model.hint
+                    wrapMode: Text.WordWrap
+                    font.pixelSize: Cfg.fontPx - 1
+                    color: Theme.textSecondary
+                }
+
+                // The control, in a box of its own at the right.
+                Item {
+                    x: sw.ctlBoxX
+                    width: sw.ctlBoxW
+                    height: parent.height
+
+                    Switch {
+                        id: onSwitch
+                        visible: model.kind == SettingKind.OnOff
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: model.on
+                        onToggled: { if model.kind == SettingKind.OnOff { SettingsUi.setBool(model.key, checked) } }
+                    }
+                    SpinBox {
+                        id: spin
+                        visible: model.kind == SettingKind.Number
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 150
+                        from: model.min
+                        to: model.max
+                        value: model.num
+                        editable: true
+                        // "Default" at a themeAtMin row's lowest value (the theme's own),
+                        // and typed back as that value.
+                        textFromValue: function(value, locale) {
+                            return model.themeAtMin && value == model.min ? dTr("Default")
+                                 : model.tenths ? SettingsUi.tenthsText(value) : "{value}"
+                        }
+                        valueFromText: function(text, locale) {
+                            return model.themeAtMin && text == dTr("Default") ? model.min
+                                 : model.tenths ? SettingsUi.parseTenths(text) : spin.dil_parse(text)
+                        }
+                        dil_validatorBottom: model.tenths ? model.min / 10 : model.min
+                        dil_validatorTop: model.tenths ? model.max / 10 : model.max
+                        dil_validatorDecimals: model.tenths ? 1 : 0
+                        onValueModified: { if model.kind == SettingKind.Number { SettingsUi.setInt(model.key, value) } }
+                    }
+                    ComboBox {
+                        id: choice
+                        visible: model.kind == SettingKind.Choice
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: sw.ctlBoxW
+                        model: model.choices
+                        currentIndex: model.num
+                        onActivated: { if model.kind == SettingKind.Choice { SettingsUi.setInt(model.key, currentIndex) } }
+                    }
+                    TextField {
+                        id: field
+                        visible: model.kind == SettingKind.TextEntry
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: sw.ctlBoxW
+                        text: model.text
+                        onEditingFinished: { if model.kind == SettingKind.TextEntry { SettingsUi.setText(model.key, text) } }
+                    }
+                    ColorPickerPalette {
+                        id: pal
+                        visible: model.kind == SettingKind.ColourEntry
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        preset: "good"
+                        allowCustom: true
+                        hasSelection: true
+                        selectedColor: Dil.color(srow.colourText)
+                        onEdited: { if model.kind == SettingKind.ColourEntry { SettingsUi.setColor(model.key, pal.selectedColor) } }
+                    }
+                }
+            }
+        }
+
+        // ---- Backup
+        Column {
+            visible: sw.onBackup
+            x: 18
+            y: heading.y + heading.height + 16
+            width: parent.width - 36
+            spacing: 14
+
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: dTr("Export writes Winzee's whole setup to a file: every setting; the pinned apps and groups of the bars and the apps menu, with their options; the tray's icons; the task buttons' order; how often each app was started, and what you pick in the apps menu's search; Winzee's Explorer options; and Windows' Force close setting. Paths in your user folders are written so another user or PC finds them in its own. Import reads one back and replaces all of it; settings the file leaves out go back to their default.")
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textSecondary
+            }
+            Row {
+                spacing: 10
+                Button {
+                    text: dTr("Export...")
+                    onClicked: { SettingsUi.exportSettings() }
+                }
+                Button {
+                    text: dTr("Import...")
+                    onClicked: { importAsk.open() }
+                }
+            }
+            Text {
+                visible: SettingsUi.backupStatus != ""
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: SettingsUi.backupStatus
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textPrimary
+            }
+        }
+
+        // ---- Reset
+        Column {
+            visible: sw.onReset
+            x: 18
+            y: heading.y + heading.height + 16
+            width: parent.width - 36
+            spacing: 14
+
+            Text {
+                width: parent.width
+                wrapMode: Text.WordWrap
+                text: dTr("Every setting, on every page, goes back to what Winzee starts with: the bar, its buttons, the tray and clock, the apps menu and the look. Your pinned apps, the apps menu's pins and the tray's order stay as they are.")
+                font.pixelSize: Cfg.fontPx
+                color: Theme.textSecondary
+            }
+            Button {
+                text: dTr("Reset every setting...")
+                onClicked: { resetAsk.open() }
+            }
+        }
+
+        // ---- About: what Winzee is, where it keeps things, and the licences of
+        // the third-party code built into it (src/settings_ui.cpp), scrolled.
+        Flickable {
+            id: aboutScroll
+            visible: sw.onAbout
+            x: 18
+            y: heading.y + heading.height + 16
+            width: parent.width - 36
+            height: parent.height - y - 8
+            clip: true
+            flickableDirection: Flickable.VerticalFlick
+            contentHeight: aboutColumn.height + 16
+            ScrollBar.vertical: ScrollBar {}
+
+            Column {
+                id: aboutColumn
+                width: aboutScroll.width - 14   // room for the scroll bar
+                spacing: 10
+
+                Text {
+                    text: "Winzee " + SettingsUi.version()
+                    font.pixelSize: Cfg.fontPx + 4
+                    color: Theme.textPrimary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: dTr("A taskbar for Windows 11, written in C++ on the Windows API with its own UI framework. winzee.dll in Explorer hides Windows' own taskbar and hands over what only Explorer knows; winzee_shell draws the bars, the apps menu and this window.")
+                    font.pixelSize: Cfg.fontPx
+                    color: Theme.textSecondary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: dTr("Settings, pins and the apps list are kept in %LOCALAPPDATA%\\winzee\\winzee.db.")
+                    font.pixelSize: Cfg.fontPx
+                    color: Theme.textSecondary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: dTr("Winzee is free and open source, under the MIT License. Copyright © 2026 riozebratubo. Provided \"as is\", without warranty of any kind.")
+                    font.pixelSize: Cfg.fontPx
+                    color: Theme.textSecondary
+                }
+
+                Item { width: 1; height: 10 }
+                Text {
+                    text: dTr("Third-party code")
+                    font.pixelSize: Cfg.fontPx + 2
+                    font.weight: Font.DemiBold
+                    color: Theme.textPrimary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: dTr("Built into Winzee, with their licences.")
+                    font.pixelSize: Cfg.fontPx
+                    color: Theme.textSecondary
+                }
+                Text {
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                    text: SettingsUi.thirdPartyNotices()
+                    font.pixelSize: Cfg.fontPx - 1
+                    color: Theme.textSecondary
+                }
+            }
+        }
+    }
+}
