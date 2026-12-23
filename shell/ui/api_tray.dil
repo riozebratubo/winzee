@@ -48,6 +48,9 @@ global Tray controller
     // ...and moved over it (WM_MOUSEMOVE again, as Explorer sends it).
     function pointerMove(key: string)
     function wheel(key: string, notches: int)
+    // Windows' double-click time, ms: how long the overflow stays up after a
+    // left click on one of its icons, for the second click of a double one.
+    function doubleClickTime() -> int reads()
     // Where the bar shows an icon (dp within the bar window), for
     // Shell_NotifyIconGetRect. (A button that goes says nothing: src/tray.cpp
     // sends only the places of the icons the bar shows now.)

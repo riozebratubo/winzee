@@ -18,15 +18,18 @@ SettingsWindow : Window {
 
     property model<SettingRow> rows bind "wz::settings_ui::rows()"
     property list<string>      cats: SettingsUi.categories()
-    property string            category: "Taskbar"
-    readonly property bool     onAbout: sw.category == "About" && find.text == ""
+    property string            category: SettingsUi.firstCategory()
+    // What the category shows (api_settings.dil SettingsPage); a search shows
+    // its hits as a plain list, whatever the category.
+    readonly property SettingsPage page: find.text == "" ? SettingsUi.pageOf(sw.category) : SettingsPage.List
+    readonly property bool     onAbout: sw.page == SettingsPage.About
     // The Reset page: every setting back to Winzee's start, on a page of its own
     // (a button under the categories read as resetting the page in view).
-    readonly property bool     onReset: sw.category == "Reset" && find.text == ""
+    readonly property bool     onReset: sw.page == SettingsPage.Reset
     // The Backup page: the whole setup to a file and back (src/backup.cpp).
-    readonly property bool     onBackup: sw.category == "Backup" && find.text == ""
+    readonly property bool     onBackup: sw.page == SettingsPage.Backup
     // The tray page: its icons listed above its settings (src/tray.cpp).
-    readonly property bool     onTray: sw.category == "Tray and clock" && find.text == ""
+    readonly property bool     onTray: sw.page == SettingsPage.TrayList
     property model<TrayPickRow> trayPick bind "wz::tray::pick_rows()"
 
     title: dTr("Winzee settings")   // src/settings_ui.cpp finds it by this, through tr()
@@ -366,7 +369,9 @@ SettingsWindow : Window {
                     id: labelText
                     x: model.sub ? 34 : 10
                     y: 10
-                    width: sw.ctlBoxX - x - 10
+                    // (Room kept for the reset button, there or not: the label
+                    // does not wrap again as its setting changes.)
+                    width: sw.ctlBoxX - x - 10 - 30
                     text: model.label
                     // On a second line rather than cut short ("..."): a
                     // label that did not fit could not be read at all.
@@ -384,6 +389,34 @@ SettingsWindow : Window {
                     wrapMode: Text.WordWrap
                     font.pixelSize: Cfg.fontPx - 1
                     color: Theme.textSecondary
+                }
+
+                // Back to its default: shown for a setting that is not at it.
+                // (Only "Reset every setting" put one back, with all the rest.)
+                Rectangle {
+                    visible: model.changed
+                    x: sw.ctlBoxX - 34
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 26
+                    height: 26
+                    radius: Theme.controlRadius
+                    color: resetArea.containsMouse ? Theme.subtleFillSecondary : "transparent"
+                    Text {
+                        anchors.centerIn: parent
+                        text: "\uE7A7"   // Segoe Fluent Icons: Undo
+                        font.family: "SegoeIcons"
+                        font.pixelSize: 12
+                        color: Theme.textSecondary
+                    }
+                    MouseArea {
+                        id: resetArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        ToolTip.text: dTr("Reset to default")
+                        ToolTip.visible: !Cfg.hideTooltips && containsMouse
+                        ToolTip.delay: Cfg.tooltipDelay.value
+                        onClicked: { SettingsUi.reset(model.key) }
+                    }
                 }
 
                 // The control, in a box of its own at the right.

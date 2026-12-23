@@ -286,7 +286,15 @@ ui::SettingRow win_row_of(const WinUi& w)
 }
 
 std::unique_ptr<dil::VecModel<ui::SettingRow>> g_rows;
-std::string                                    g_category = "Taskbar";
+// The categories the window treats specially, by the names the table and
+// categories() give them (page_of): the tray's list has the icons above it,
+// the last three are pages of their own.
+constexpr char kCatTray[]   = "Tray and clock";
+constexpr char kCatBackup[] = "Backup";
+constexpr char kCatReset[]  = "Reset";
+constexpr char kCatAbout[]  = "About";
+
+std::string                                    g_category = kUi[0].category;
 std::string                                    g_search;
 // The settings window is shown: window_shown() to its hiding (place_proc).
 // The list follows the settings only then -- it was made again for every
@@ -470,6 +478,7 @@ ui::SettingRow row_of(const Ui& u)
     }
     if (strcmp(u.key, "trayIconsMonitor") == 0)
         monitor_row(r);
+    r.changed = !settings::is_default(u.key);
     return r;
 }
 
@@ -572,10 +581,26 @@ std::vector<std::string> categories()
     for (const auto& w : kWinUi)
         if (std::find(out.begin(), out.end(), w.category) == out.end())
             out.emplace_back(w.category);   // Advanced: Windows' own, switched from here
+    // (Named here too for the translations' extraction: kCatBackup and its kin.)
     out.emplace_back(WZ_TR_NOOP("Backup"));   // export / import, a page of its own as Reset
     out.emplace_back(WZ_TR_NOOP("Reset"));   // a page of its own: a button under the list read as resetting the page in view
     out.emplace_back(WZ_TR_NOOP("About"));
     return out;
+}
+
+std::string first_category() { return kUi[0].category; }
+
+ui::SettingsPage page_of(const std::string& category)
+{
+    if (category == kCatTray)
+        return ui::SettingsPage::TrayList;
+    if (category == kCatBackup)
+        return ui::SettingsPage::Backup;
+    if (category == kCatReset)
+        return ui::SettingsPage::Reset;
+    if (category == kCatAbout)
+        return ui::SettingsPage::About;
+    return ui::SettingsPage::List;
 }
 
 void show_category(const std::string& name)
@@ -628,6 +653,12 @@ void set_color(const std::string& key, uint32_t abgr)
 }
 
 void reset_all() { settings::reset_all(); }
+
+void reset(const std::string& key)
+{
+    if (!win_ui(key) && settings::has(key.c_str()))
+        settings::reset(key.c_str());
+}
 
 std::string tenths_text(int v)
 {
@@ -823,8 +854,8 @@ void place_window()
     stop_waiting_for(settings_title());
     ::SetWindowSubclass(h, place_proc, kPlaceSubclass, 0);
     // A button on the bar, as any app's window has. DIL makes it owned by
-    // the app's hidden main window ("Winzee"), and an owned window gets none
-    // (window-style-probe.ps1): WS_EX_APPWINDOW says it wants one,
+    // the app's hidden main window ("Winzee"), and an owned window gets none:
+    // WS_EX_APPWINDOW says it wants one,
     // and the tracker is told directly -- its WinEvents skip the shell's own
     // windows. Still one window: a second ask shows and raises it (shell.dil).
     const LONG_PTR ex = ::GetWindowLongPtrW(h, GWL_EXSTYLE);

@@ -1,0 +1,59 @@
+// Winzee's own calendar (Cfg.useOwnCalendar), out from the bar at its clock:
+// the time and today's date as Windows writes them, a month to page through,
+// and Windows' notifications and its date settings a click away. Written in
+// the clock's box (bar.dil), which opens it (openOut) and closes it.
+
+import "globals.dil"
+import "barmenu.dil"
+import "api_clock.dil"
+
+CalendarMenu : BarMenu {
+    id: calendarMenu
+
+    menuWidth: 340
+    // Opened on today, picked: selectedDate below is read once, when the menu
+    // is made, and a day clicked since moves it too. The grid's "today" ring
+    // follows the date by itself.
+    onAboutToShow: {
+        calendarView.selectedDate = Date.today()
+        calendarView.showDate(Date.today())
+    }
+
+    Column {
+        width: 324
+        spacing: 4
+        topPadding: 4   // the time off the menu's top edge
+        Text {
+            x: 12
+            text: Clock.timeWithSeconds()
+            font.pixelSize: 34
+            font.weight: Font.Light
+            color: Look.text
+        }
+        Text {
+            x: 12
+            text: Clock.longDate()
+            font.pixelSize: 16 * 4 / 3   // 16 pt
+            // The popout's own text colour, as the time and the month.
+            color: Look.text
+        }
+        DatePicker {
+            id: calendarView
+            width: 324
+            showModeToggle: false
+            fontSize: 16 * 4 / 3   // 16 pt, not Fluent's 14 px body
+            headerFontSize: 14 * 4 / 3   // the month-year button: 14 pt
+            selectedDate: Date.today()
+            wheelEnabled: true
+        }
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Notifications")
+        onTriggered: { Clock.openNotifications() }
+    }
+    MenuItem {
+        text: dTr("Date and time settings")
+        onTriggered: { Clock.openDateTimeSettings() }
+    }
+}

@@ -1,6 +1,6 @@
 // Host's controller: what ui/api_host.dil's functions do (`global Host
 // controller`; the interface, ui::HostController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_host.dil.h"

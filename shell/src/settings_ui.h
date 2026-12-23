@@ -21,6 +21,10 @@ void start();
 
 dil::Model<ui::SettingRow>* rows();
 std::vector<std::string>    categories();
+// The category shown first, and what the window shows for one: its list, or
+// one of the pages that are not lists (Backup, Reset, About).
+std::string                 first_category();
+ui::SettingsPage            page_of(const std::string& category);
 void                        show_category(const std::string& name);
 void                        search(const std::string& text);
 
@@ -30,6 +34,8 @@ void set_text(const std::string& key, const std::string& v);
 // A colour picked in the window (DIL's 0xAABBGGRR).
 void set_color(const std::string& key, uint32_t dil_abgr);
 void reset_all();
+// One setting back to its default (not one of Windows' own, "win.").
+void reset(const std::string& key);
 
 // "16.5" for 165 (a setting kept in tenths), and typed text back to tenths.
 std::string tenths_text(int v);

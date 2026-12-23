@@ -1,6 +1,6 @@
 // See toasts.h.
 //
-// What the banner is (tools/toast-events.py, Windows 26300):
+// What the banner is (as seen on Windows 26300):
 // a topmost Windows.UI.Core.CoreWindow of ShellExperienceHost.exe ("New
 // notification" in English), one window kept for every banner. EnumWindows
 // does not list it (it lives in a band of its own). For each notification
@@ -8,7 +8,7 @@
 // sizes and places it in the corner (EVENT_OBJECT_LOCATIONCHANGE:
 // 1425,890-1920,1080 on a 1920x1080 monitor, its shadow included, flush with
 // the monitor's bottom and right); it is cloaked again when it goes. Another
-// process may move it: SetWindowPos from tools/toast-events.py --move put it
+// process may move it: SetWindowPos from a test program put it
 // at the top right, and it stayed there until it went (the user saw it).
 // Newer Windows 11 builds show it from ShellHost.exe (HeMiDock's finding):
 // both are taken.
@@ -98,7 +98,7 @@ bool shell_core_window(HWND hwnd)
 // of ShellHost's was taken for the banner before, and on a build where
 // Quick Settings is ShellHost's it would have been pushed into the corner.
 // The banner itself, at the top already
-// (tools/out/toast-events.txt: 1425,40-1920,230), is left there.
+// (1425,40-1920,230), is left there.
 bool in_lower_half(const RECT& r, const RECT& work)
 {
     return r.top + r.bottom > work.top + work.bottom;

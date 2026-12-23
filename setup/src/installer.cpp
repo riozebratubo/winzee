@@ -36,8 +36,8 @@
 #include <algorithm>
 #include <cwchar>
 #include <cwctype>
+#include <functional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace wz {
@@ -1024,7 +1024,10 @@ void run(const char* task, Work work)
     ui::SetupState::set_task(task);
     ui::SetupState::set_busy(true);
 
-    std::thread([f = g_found, work]() mutable {
+    // A thread started by CreateThread, its failure looked at: std::thread's
+    // is an abort (the build has no exceptions). Not started: said, nothing
+    // is touched, and the window is free to try again.
+    auto* job = new std::function<void()>([f = g_found, work]() mutable {
         Job j;
         j.say = say;
         const Outcome o = work(j, f);
@@ -1039,7 +1042,27 @@ void run(const char* task, Work work)
             ui::SetupState::set_rebootNeeded(reboot);
             ui::SetupState::set_busy(false);
         });
-    }).detach();
+    });
+    HANDLE t = CreateThread(
+        nullptr, 0,
+        [](void* p) -> DWORD {
+            auto* fn = static_cast<std::function<void()>*>(p);
+            (*fn)();
+            delete fn;
+            return 0;
+        },
+        job, 0, nullptr);
+    if (t) {
+        CloseHandle(t);
+        return;
+    }
+    const DWORD err = GetLastError();
+    delete job;
+    const std::wstring why = L"Windows gave no thread for the work (" + error_text(err) + L"): nothing was changed.";
+    say(why);
+    ui::SetupState::set_result(narrow(why));
+    ui::SetupState::set_failed(true);
+    ui::SetupState::set_busy(false);
 }
 
 } // namespace

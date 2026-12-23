@@ -34,7 +34,7 @@ GroupAppMenu : Menu {
     JumpHeading { jumps: appMenu.jumps }
     Instantiator {
         model: appMenu.jumps.rows.length
-        delegate: JumpItem { row: appMenu.jumps.rows[index]; screenName: appMenu.screenName }
+        delegate: JumpItem { jump: appMenu.jumps.rows[index]; screenName: appMenu.screenName }
     }
     MenuSeparator { visible: appMenu.jumps.rows.length > 0 }
     MenuItem {

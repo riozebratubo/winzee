@@ -374,7 +374,7 @@ void hello()
 // them itself. DIL's work-area fix -- the bars setting their monitors' work
 // areas silently, as they dock -- made two owners of them: after a wake
 // Explorer's strip came back with no broadcast, nothing docked,
-// and it stayed until the shell restarted (tools/workarea_after_wake.md).
+// and it stayed until the shell restarted.
 // It is kept for WINZEE_WORKAREA_FIX=1 only (no winzee.dll, by hand), set
 // once in start(): nothing here follows the taskbar's state any more, which
 // is only said in the log.

@@ -313,7 +313,7 @@ void place_floating_bar(const std::string& screen, double ratio)
 {
     if (ui::Cfg::position() != ui::BarPosition::Floating)
     {
-        stop_waiting_for(L"winzee bar");
+        stop_waiting_for(kBarTitle);
         return;
     }
     HWND h = bar_window(screen);
@@ -322,10 +322,10 @@ void place_floating_bar(const std::string& screen, double ratio)
         // Its window not shown yet (show() makes it in a later frame; the
         // bar.dil waited a fixed 500 ms for it): placed once a bar window is
         // shown -- again if that still leaves no one bar to place.
-        when_own_window_shown(L"winzee bar", [screen, ratio](HWND) { place_floating_bar(screen, ratio); });
+        when_own_window_shown(kBarTitle, [screen, ratio](HWND) { place_floating_bar(screen, ratio); });
         return;
     }
-    stop_waiting_for(L"winzee bar");
+    stop_waiting_for(kBarTitle);
     // Winzoo's units: floatX and floatY in screen pixels, the width in dp
     // (its Scale()d floatWidth). A Winzoo user's bar opens where it was.
     const double r     = ratio > 0 ? ratio : 1.0;

@@ -1,6 +1,6 @@
 // Clock's controller: what ui/api_clock.dil's functions do (`global Clock
 // controller`; the interface, ui::ClockController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_clock.dil.h"

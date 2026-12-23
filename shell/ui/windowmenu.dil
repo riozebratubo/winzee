@@ -57,7 +57,7 @@ WindowMenu : Item {
         JumpHeading { jumps: wm.jumps }
         Instantiator {
             model: wm.jumps.rows.length
-            delegate: JumpItem { row: wm.jumps.rows[index]; screenName: wm.screen }
+            delegate: JumpItem { jump: wm.jumps.rows[index]; screenName: wm.screen }
         }
         MenuSeparator { visible: wm.jumps.rows.length > 0 }
         // A stack's window: its windows spread on the bar where it was.

@@ -33,6 +33,8 @@ lean on each other.
 | `backup_json_test` | the backup file's reader (escapes, surrogates, broken and nested input), its writer, numbers and colours read safely, paths written to travel | `shell/src/backup_json.h` |
 | `backup_summary_test` | what an import says before it is done: pins on a network share, scripts and command interpreters, pins under a name of the file's own | `shell/src/backup_summary.h` |
 | `saved_order_test` | a saved order of buttons or icons brought up to what is shown after a drag | `shell/src/saved_order.h` |
+| `store_test` | winzee.db's lists on a database of the test's own (`:memory:`): read back as written, a list with a row refused left as it was and counted, the pins' options, paths compared without case | `shell/src/store.cpp`, `shell/src/winzee.qry` |
+| `ipc_test` | the link's records: one shorter or longer than its reader knows, a `WM_COPYDATA` that is not ours, handles and coordinates at their edges | `include/winzee/ipc.h` |
 | `fuzzy_test` | the apps menu's search: folding without case or accents, the kinds of match and their order | `shell/src/engine/fuzzy.cpp` |
 
 These are the parts of the shell that need neither Windows' desktop nor DIL's
@@ -62,10 +64,9 @@ In the order that would catch the most:
 - **The settings** (`shell/src/settings.cpp`): values parsed, clamped and kept
   in order (`minButtonWidth` / `maxButtonWidth`) -- with DIL's test host and
   the real `globals.dil` (`dil_add_test(... DIL ...)`).
-- **The database** (`shell/src/store.cpp`, `winzee.qry`): on `:memory:`, as
-  DIL's guide does in its step 4 -- the lists read back as written, a failed
-  read never written over.
-- **The link's records** (`include/winzee/ipc.h`): `IpcBody` with a shorter or
-  longer record than expected, `IpcCoord` and `IpcHwnd` at their edges.
+- **The database's failed reads** (`shell/src/store.cpp`): a list that could
+  not be read is never written over (`store_test` covers the writes).
+- **A backup's import, all or nothing** (`shell/src/backup.cpp`,
+  `settings::Batch::abandon`): with DIL's test host, as the settings.
 - **The screens**, driven headless (`dil::test::Screen`): the settings window's
   search, the apps menu's keyboard.

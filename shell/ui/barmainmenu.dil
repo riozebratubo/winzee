@@ -1,0 +1,79 @@
+// The bar's main menu: a right click on its empty space (bar.dil), opened at
+// the pointer with popup(x, y). Run, Task Manager and Power; the pins' own
+// picks (a program, a new group, the Recycle Bin); the settings; Restart and
+// Exit.
+//
+// `updatesPending` and `binPinned`: read by the bar just before it opens the
+// menu (AppsMenu.updatesPending, Pins.recycleBinPinned) -- the Power menu then
+// offers to install the updates, and "Pin the Recycle Bin" shows only while
+// this bar has none.
+
+import "globals.dil"
+import "powermenu.dil"
+import "api_apps.dil"
+import "api_host.dil"
+import "api_pins.dil"
+
+BarMainMenu : Menu {
+    id: mainMenu
+
+    // The bar's monitor (Screen.name).
+    property string screenName: ""
+    property bool   updatesPending: false
+    property bool   binPinned: false
+
+    // Opened at the mouse, but the work area (which ends at the bar) pushes
+    // it clear of the bar: kept Cfg.menuGap from it, as the buttons' menus
+    // are, not the Fluent margin's 12 px.
+    topMargin: Cfg.position == BarPosition.Top ? Cfg.menuGap.value : -1
+    bottomMargin: Cfg.position == BarPosition.Bottom ? Cfg.menuGap.value : -1
+    leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+    rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+
+    MenuItem {
+        text: dTr("Run...")
+        onTriggered: { AppsMenu.action(AppsAction.Run) }
+    }
+    MenuItem {
+        text: dTr("Task Manager")
+        onTriggered: { AppsMenu.action(AppsAction.TaskManager) }
+    }
+    PowerMenu {
+        title: dTr("Power")
+        updatesPending: mainMenu.updatesPending
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Pin a program...")
+        onTriggered: { Pins.askPinProgram(mainMenu.screenName) }
+    }
+    MenuItem {
+        text: dTr("New pinned group...")
+        onTriggered: { Pins.newGroup(mainMenu.screenName) }
+    }
+    // The Recycle Bin as a pin (src/pins.h): opened by a click, files dropped
+    // on it go into it, its menu empties it.
+    MenuItem {
+        visible: !mainMenu.binPinned
+        text: dTr("Pin the Recycle Bin")
+        onTriggered: { Pins.pinRecycleBin(mainMenu.screenName) }
+    }
+    MenuItem {
+        text: dTr("Rebuild icon cache")
+        onTriggered: { Host.rebuildIcons() }
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Settings...")
+        onTriggered: { Host.openSettings() }
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: dTr("Restart Winzee")
+        onTriggered: { Host.restart() }
+    }
+    MenuItem {
+        text: dTr("Exit Winzee")
+        onTriggered: { Host.quit() }
+    }
+}

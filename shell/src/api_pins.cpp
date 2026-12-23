@@ -1,6 +1,6 @@
 // Pins's controller: what ui/api_pins.dil's functions do (`global Pins
 // controller`; the interface, ui::PinsController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_pins.dil.h"

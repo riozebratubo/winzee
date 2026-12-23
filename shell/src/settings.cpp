@@ -1,4 +1,5 @@
 #include "src/settings.h"
+#include "src/frame_thread.h"
 
 #include "src/store.h"
 
@@ -571,6 +572,7 @@ void save_unsaved()
 // the default).
 void store_value(size_t at, const Val& v)
 {
+    WZ_FRAME_THREAD();
     const Entry& e = g_entries[at];
     // Nothing changed (a slider let go where it was, a bar dropped in place):
     // nothing written. winzee.db holds what g_vals holds since load().
@@ -643,6 +645,7 @@ void set_number(const char* key, Kind want, int n)
 
 void load()
 {
+    WZ_FRAME_THREAD();
     build();
     g_vals = g_defaults;
     if (store::is_open())
@@ -752,8 +755,11 @@ void reset(const char* key)
         store_value(at, g_defaults[at]);
 }
 
+bool is_default(const char* key) { return at_default(key); }
+
 void reset_all()
 {
+    WZ_FRAME_THREAD();
     bool gone = true;
     if (store::is_open())
     {
@@ -776,6 +782,27 @@ void reset_all()
 void on_change(std::function<void(const std::string& key)> fn) { g_listeners.push_back(std::move(fn)); }
 
 void flush() { save_unsaved(); }
+
+void reload()
+{
+    WZ_FRAME_THREAD();
+    std::fill(g_unsaved.begin(), g_unsaved.end(), (char)0);
+    ++g_save_gen;   // a write waiting has nothing left to do
+    load();
+}
+
+void Batch::abandon()
+{
+    if (done_)
+        return;
+    done_ = true;
+    ok_   = false;
+    if (--g_batch_depth > 0)
+        return;
+    g_batch_tx.reset();   // rolled back
+    g_batch_changed = false;
+    reload();             // says the change once (load's changed(""))
+}
 
 Batch::Batch()
 {

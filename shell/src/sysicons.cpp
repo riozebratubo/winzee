@@ -324,7 +324,7 @@ void start_battery()
 // ---- Do not disturb (WNF)
 
 // WNF_SHEL_QUIETHOURS_ACTIVE_PROFILE_CHANGED: a DWORD, 0 off, 1 priority
-// only, 2 alarms only (read on this machine with tools\system-facts-probe.py).
+// only, 2 alarms only (read on this machine).
 constexpr ULONG64 kQuietHoursState = 0x0D83063EA3BF1C75ull;
 
 using WnfCallback  = LONG(NTAPI*)(ULONG64 name, ULONG stamp, void* type, void* context, const void* data, ULONG size);
@@ -655,7 +655,7 @@ void open_windows_update() { open_uri(L"ms-settings:windowsupdate"); }
 const Volume&  volume() { return g_volume; }
 const Battery& battery() { return g_battery; }
 
-// Glyphs checked by eye (tools\glyph-sheet.py, tools\out\glyphs-volume-battery.png).
+// Glyphs checked by eye.
 std::string volume_glyph()
 {
     if (g_volume.muted)

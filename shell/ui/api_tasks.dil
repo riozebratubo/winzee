@@ -108,7 +108,11 @@ global Tasks controller
     // The window a bar button brings forward: a stack button's, the one it is
     // named after; else the button's own (src/tasks.cpp front_key_of).
     function frontKey(key: string) -> string reads()
-    function isPrimaryScreen(screen: string) -> bool reads()
+    // Moved each time the monitors change (src/tasks.cpp, the tracker's
+    // on_displays): which one is the primary may have, and what asks is read
+    // again.
+    readonly property int screensTick: 0
+    function isPrimaryScreen(screen: string) -> bool reads(screensTick)
     function pointerOnOwnPopup() -> bool reads()
 
     // A task button dragged onto another's place (reorderTaskButtons).

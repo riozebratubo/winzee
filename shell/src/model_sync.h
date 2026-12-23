@@ -43,13 +43,13 @@ void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same sam
         size_t common = 0;
         for (const auto& w : want)
             common += have_keys.count(same(w));
-        // An empty model too (the apps list's first fill, a search after one
-        // that found nothing): it went on to insert every row, a notice each.
-        // Nearly new as well: less than a quarter of the shorter list in
-        // common (a search typed on, one hit of sixty kept) cost a notice for
-        // almost every row of both -- assigned too. By the
-        // shorter list: a folder opened or closed, a category's switch, keep
-        // every row of the short side, and go row by row as before.
+        // Assigned whole, one notice, when row by row would cost a notice
+        // for nearly every row: an empty model (the apps list's first fill, a
+        // search after one that found nothing), and a list nearly new -- less
+        // than a quarter of the shorter list in common (a search typed on,
+        // one hit of sixty kept). Measured by the shorter list, so a folder
+        // opened or closed and a category's switch, which keep every row of
+        // the short side, go row by row.
         if (common * 4 < std::min(model.rows().size(), want.size()) || common == 0)
         {
             if (!model.rows().empty() || !want.empty())
@@ -92,9 +92,9 @@ void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same sam
             old[j] = p->second;
     // The rows that stay where they are: the longest run of wanted rows whose
     // old places rise (patience sorting, O(n log n)). Every other row is
-    // moved once, to its place -- the fewest moves there can be. Each row out
-    // of place was moved before, one at a time, so a button dragged from the
-    // front to the end moved every button it passed.
+    // moved once, to its place -- the fewest moves there can be: a button
+    // dragged from the front to the end is one move, not one for every
+    // button it passed.
     std::vector<char> stays(want.size(), 0);
     {
         std::vector<int> tails;            // want index ending the best run of each length

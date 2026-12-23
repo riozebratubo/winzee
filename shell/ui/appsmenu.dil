@@ -14,9 +14,10 @@ import "api_host.dil"
 import "api_apps.dil"
 
 // A row's own menu (a right click on it, or the menu key with the keyboard
-// on it): Open, its pins, and the rest src/apps.h offers for it. show()
-// reads what the row has now and opens the menu at (x, y) of what it is
-// written in. The list's rows and the grid's tiles each wrote it out before.
+// on it): Open, its pins, and the rest src/apps.h offers for it. One for the
+// whole apps menu (AppsMenuWindow's rowMenu), not one in every row and tile:
+// read(key) reads what the row has now, and the row then opens it at a point
+// of its own -- rowMenu.popup(rowArea, x, y).
 //
 // Read as it opens, never bound: a binding to AppsMenu.barPinned was not read
 // again when the bar's pins changed, and one to AppsMenu.isPinned kept saying
@@ -37,7 +38,7 @@ AppRowMenu : Menu {
     property bool canUninstall: false
     property bool hasMore: false
 
-    function show(rowKey: string, x: real, y: real) {
+    function read(rowKey: string) {
         rm.key = rowKey
         rm.menuPinned = AppsMenu.isPinned(rowKey)
         rm.canPinBar = AppsMenu.canPinToBar(rowKey)
@@ -46,7 +47,6 @@ AppRowMenu : Menu {
         rm.hasLocation = AppsMenu.hasFileLocation(rowKey)
         rm.canUninstall = AppsMenu.canUninstall(rowKey)
         rm.hasMore = AppsMenu.hasMoreOptions(rowKey)
-        rm.popup(x, y)
     }
 
     MenuItem {
@@ -179,7 +179,16 @@ AppsMenuWindow : Window {
     property bool updatesPending: false
     readonly property real panelW: menu.isClassic ? Cfg.appMenuClassicPanelWidth.value : 0
     property real sideW: Cfg.appMenuSidebarEnabled && !menu.isClassic ? Cfg.appMenuSidebarWidth.value : 0
+    // The sidebar's glyphs with its width: 16 px in the default 50, smaller
+    // in a narrow one (they were 16 px in buttons down to 4 wide).
+    readonly property real sideGlyph: Math.max(12, Math.min(16, Math.round(menu.sideW * 0.45)))
+    // The apps' own column: the list's width, or the grid's whole tiles.
+    readonly property real appsW: menu.isGrid ? menu.cellW * menu.gridCols : Cfg.appMenuWidth.value
     property real searchH: Cfg.appMenuSearchEnabled ? 40 : 0
+    // How many rows (or rows of tiles) a Page Up or Page Down moves by.
+    readonly property int pageRows: menu.isGrid
+        ? Math.max(1, Math.floor(grid.height / Math.max(1, menu.cellH)))
+        : Math.max(1, Math.floor(list.height / Math.max(1, Cfg.appMenuEntryHeight.value)) - 1)
     // The classic right column's places: their names, the action each runs
     // (src/apps.cpp action()), and whether the settings show it.
     readonly property list<string> placeNames: [dTr("Documents"), dTr("Pictures"), dTr("Music"), dTr("Downloads"),
@@ -205,10 +214,14 @@ AppsMenuWindow : Window {
     // property: bound to the rows' count alone, it kept its old answer when a
     // folder and what was shown before it had as many rows, and Esc closed
     // the menu instead of going up.
-    function inGridFolder() -> bool {
-        return menu.isGrid && menu.rows.count > 0 && menu.rows.get(0).key == "b:"
+    // Classic's "All programs" and its Back: rows that show another list.
+    function listSwitch(kind: AppRowKind) -> bool {
+        return kind == AppRowKind.AllPrograms || kind == AppRowKind.ClassicBack
     }
-    width: menu.sideW + (menu.isGrid ? menu.cellW * menu.gridCols : Cfg.appMenuWidth.value) + menu.panelW
+    function inGridFolder() -> bool {
+        return menu.isGrid && menu.rows.count > 0 && menu.rows.get(0).kind == AppRowKind.GridBack
+    }
+    width: menu.sideW + menu.appsW + menu.panelW
     // The list's: appMenuMaxHeight at most, rounded down to whole rows -- at
     // the full height its last row was cut through.
     readonly property real listMenuH: menu.searchH + 2 * Cfg.appMenuPadding.value
@@ -221,7 +234,7 @@ AppsMenuWindow : Window {
     // read once, when it is made: a layout switched later (classic's two
     // columns, then the list) kept the old size. Set here at each opening.
     function fitSize() {
-        menu.width = menu.sideW + (menu.isGrid ? menu.cellW * menu.gridCols : Cfg.appMenuWidth.value) + menu.panelW
+        menu.width = menu.sideW + menu.appsW + menu.panelW
         menu.height = menu.isGrid ? menu.searchH + 2 * Cfg.appMenuPadding.value + menu.cellH * Math.max(1, Cfg.appMenuGridRows.value)
                                   : menu.listMenuH
     }
@@ -310,7 +323,7 @@ AppsMenuWindow : Window {
                 radius: Theme.controlRadius
                 border.width: menu.aside == 0 ? 2 : 0
                 border.color: Look.accent
-                Text { anchors.centerIn: parent; text: "\uE9F5"; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                Text { anchors.centerIn: parent; text: "\uE9F5"; font.family: "SegoeIcons"; font.pixelSize: menu.sideGlyph; color: Look.text }
                 MouseArea {
                     id: ownArea
                     anchors.fill: parent
@@ -333,7 +346,7 @@ AppsMenuWindow : Window {
                 radius: Theme.controlRadius
                 border.width: menu.aside == 1 ? 2 : 0
                 border.color: Look.accent
-                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: menu.sideGlyph; color: Look.text }
                 // Named, as the Winzee settings button above: the icons alone
                 // left two gears to tell apart.
                 MouseArea {
@@ -354,7 +367,7 @@ AppsMenuWindow : Window {
                 radius: Theme.controlRadius
                 border.width: menu.aside == 2 ? 2 : 0
                 border.color: Look.accent
-                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: menu.sideGlyph; color: Look.text }
                 MouseArea {
                     id: settingsArea
                     anchors.fill: parent
@@ -373,7 +386,7 @@ AppsMenuWindow : Window {
                 radius: Theme.controlRadius
                 border.width: menu.aside == 3 ? 2 : 0
                 border.color: Look.accent
-                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
+                Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: menu.sideGlyph; color: Look.text }
                 MouseArea {
                     id: powerArea
                     anchors.fill: parent
@@ -403,7 +416,9 @@ AppsMenuWindow : Window {
             x: menu.sideW + Cfg.appMenuPadding.value
             // Under the apps in the classic layouts, as Windows 7's.
             y: menu.isClassic ? parent.height - menu.searchH : Cfg.appMenuPadding.value
-            width: Cfg.appMenuWidth.value - 2 * Cfg.appMenuPadding.value
+            // The apps' column's width: the grid's is whole tiles, a little
+            // less than appMenuWidth, and the box ran past its last one.
+            width: menu.appsW - 2 * Cfg.appMenuPadding.value
             height: Math.max(0, menu.searchH - Cfg.appMenuPadding.value)
             placeholderText: dTr("Type to search")
             font.pixelSize: Cfg.appMenuFontPx
@@ -427,11 +442,13 @@ AppsMenuWindow : Window {
                     // number -- another row, or past the end, where nothing
                     // was highlighted.
                     let k = menu.rows.get(menu.sel).key
-                    let other = k == "A:" || k == "B:" || (menu.isGrid && menu.rows.get(menu.sel).folder)
+                    let other = menu.listSwitch(menu.rows.get(menu.sel).kind)
+                                || (menu.isGrid && menu.rows.get(menu.sel).folder)
                     AppsMenu.activate(k)
                     if (other && menu.rows.count > 0) {
-                        let top = menu.rows.get(0).key
-                        menu.sel = (top == "b:" || top == "B:") && menu.rows.count > 1 ? 1 : 0
+                        let top = menu.rows.get(0).kind
+                        menu.sel = (top == AppRowKind.GridBack || top == AppRowKind.ClassicBack)
+                                   && menu.rows.count > 1 ? 1 : 0
                         menu.showSel()
                     }
                 } else {
@@ -463,6 +480,25 @@ AppsMenuWindow : Window {
                     accepted = true
                 } else if (key == Dil.Key_Space && menu.aside >= 0) {
                     menu.asidePick()
+                    accepted = true
+                } else if (menu.aside < 0 && (key == Dil.Key_PageDown || key == Dil.Key_PageUp)) {
+                    // A page of rows (of tiles' rows in the grid) at a time.
+                    let n = menu.rows.count
+                    if (n > 0) {
+                        let step = menu.pageRows * (menu.isGrid ? menu.gridCols : 1)
+                        let from = menu.sel < 0 ? 0 : menu.sel
+                        menu.sel = Math.max(0, Math.min(n - 1, key == Dil.Key_PageDown ? from + step : from - step))
+                        menu.showSel()
+                    }
+                    accepted = true
+                } else if (menu.aside < 0 && search.text == "" && (key == Dil.Key_Home || key == Dil.Key_End)) {
+                    // The first and the last row -- with nothing typed: with a
+                    // search they are the caret's, in the box.
+                    let n = menu.rows.count
+                    if (n > 0) {
+                        menu.sel = key == Dil.Key_Home ? 0 : n - 1
+                        menu.showSel()
+                    }
                     accepted = true
                 }
             }
@@ -496,7 +532,7 @@ AppsMenuWindow : Window {
             Keys.onEscapePressed: {
                 if (menu.aside >= 0) { menu.aside = -1 }
                 else if (search.text != "") { search.text = "" }
-                else if (menu.inGridFolder()) { AppsMenu.activate("b:"); menu.sel = -1 }
+                else if (menu.inGridFolder()) { AppsMenu.activate(menu.rows.get(0).key); menu.sel = -1 }
                 else { AppsMenu.close() }
             }
 
@@ -537,7 +573,10 @@ AppsMenuWindow : Window {
                 // The menu key with the keyboard on this row (menu.rowMenuTick).
                 property int askTick: menu.rowMenuTick
                 onAskTickChanged: {
-                    if (index == menu.sel && !model.folder) { rowMenu.show(model.key, 40, row.height / 2) }
+                    if (index == menu.sel && !model.folder) {
+                        rowMenu.read(model.key)
+                        rowMenu.popup(rowArea, 40, row.height / 2)
+                    }
                 }
 
                 // The hover: inset and rounded by the theme's control radius, as
@@ -574,16 +613,16 @@ AppsMenuWindow : Window {
                 // name that points down while it is open.
                 // Classic's "All programs" and its Back: an arrow, not a folder.
                 Text {
-                    visible: model.key == "A:" || model.key == "B:"
+                    visible: menu.listSwitch(model.kind)
                     x: Cfg.appMenuPadding.value + 6
                     anchors.verticalCenter: parent.verticalCenter
-                    text: model.key == "A:" ? "" : ""
+                    text: model.kind == AppRowKind.AllPrograms ? "" : ""
                     font.family: "SegoeIcons"
                     font.pixelSize: 12
                     color: Look.text
                 }
                 Text {
-                    visible: model.folder && model.key != "A:" && model.key != "B:"
+                    visible: model.folder && !menu.listSwitch(model.kind)
                     x: Cfg.appMenuPadding.value + model.depth * 16 + 4
                     anchors.verticalCenter: parent.verticalCenter
                     text: ""
@@ -592,7 +631,7 @@ AppsMenuWindow : Window {
                     color: Look.folder
                 }
                 Text {
-                    visible: model.folder && model.key != "A:" && model.key != "B:"
+                    visible: model.folder && !menu.listSwitch(model.kind)
                     anchors.right: parent.right
                     anchors.rightMargin: Cfg.appMenuPadding.value + 4
                     anchors.verticalCenter: parent.verticalCenter
@@ -629,22 +668,26 @@ AppsMenuWindow : Window {
                     acceptedButtons: Dil.LeftButton | Dil.RightButton
                     onClicked: (mouse) => {
                         if (mouse.button == Dil.RightButton) {
-                            if (!model.folder) { rowMenu.show(model.key, mouse.x, mouse.y) }
+                            if (!model.folder) {
+                                rowMenu.read(model.key)
+                                rowMenu.popup(rowArea, mouse.x, mouse.y)
+                            }
                         } else {
                             // The keyboard's row, when it is on one: this
                             // folder's (its rows come or go under it, and the
                             // highlight was left on another row) -- none once
                             // "All programs" or Back shows another list.
                             if (model.folder && menu.sel >= 0) {
-                                menu.sel = model.key == "A:" || model.key == "B:" ? -1 : index
+                                menu.sel = menu.listSwitch(model.kind) ? -1 : index
                             }
                             AppsMenu.activate(model.key)
                         }
                     }
                 }
-                AppRowMenu { id: rowMenu }
             }
         }
+        // The rows' and the tiles' one menu (AppRowMenu, above).
+        AppRowMenu { id: rowMenu }
 
         // ---- The classic layouts' right column: places, then Shut down at
         // the bottom with the other power choices beside it (Windows 7's).
@@ -657,10 +700,21 @@ AppsMenuWindow : Window {
             height: parent.height
             color: Look.buttonBg
 
-            Column {
+            // Within the room above Shut down, scrolled when the menu is too
+            // short for them all: they ran on under (and over) that row.
+            Flickable {
+                id: placesScroll
                 x: 6
                 y: 10
                 width: panel.width - 12
+                height: Math.max(0, panel.height - 10 - 52)
+                clip: true
+                flickableDirection: Flickable.VerticalFlick
+                contentHeight: placesColumn.height
+                ScrollBar.vertical: ScrollBar {}
+            Column {
+                id: placesColumn
+                width: placesScroll.width
                 spacing: 2
                 Repeater {
                     model: menu.placeNames.length
@@ -690,6 +744,7 @@ AppsMenuWindow : Window {
                     }
                 }
             }
+            }
 
             // Shut down, and beside it the arrow to the other choices. The
             // arrow stays with Shut down switched off, Shut down then in its
@@ -703,7 +758,9 @@ AppsMenuWindow : Window {
                 spacing: 1
                 Rectangle {
                     visible: Cfg.appMenuClassicShowShutDown
-                    width: shutText.width + 24
+                    // Within the column: cut short ("...") in a narrow one, where
+                    // it ran out past the panel's left edge.
+                    width: Math.min(shutText.implicitWidth + 24, panel.width - 20 - 29)
                     height: 32
                     radius: Theme.controlRadius
                     color: shutArea.containsMouse ? Look.menuHover : Look.menuBg
@@ -712,6 +769,8 @@ AppsMenuWindow : Window {
                     Text {
                         id: shutText
                         anchors.centerIn: parent
+                        width: Math.min(implicitWidth, parent.width - 12)
+                        elide: Text.ElideRight
                         text: dTr("Shut down")
                         font.pixelSize: Cfg.appMenuFontPx
                         color: Look.text
@@ -769,7 +828,10 @@ AppsMenuWindow : Window {
                 // The menu key with the keyboard on this tile, as a list row's.
                 property int askTick: menu.rowMenuTick
                 onAskTickChanged: {
-                    if (index == menu.sel && !model.folder) { tileMenu.show(model.key, tile.width / 2, tile.height / 2) }
+                    if (index == menu.sel && !model.folder) {
+                        rowMenu.read(model.key)
+                        rowMenu.popup(tileArea, tile.width / 2, tile.height / 2)
+                    }
                 }
 
                 // The keyboard's tile outlined, as the list's row.
@@ -804,10 +866,10 @@ AppsMenuWindow : Window {
                     y: 12
                     height: 32
                     verticalAlignment: Text.AlignVCenter
-                    text: model.key == "b:" ? "" : ""
+                    text: model.kind == AppRowKind.GridBack ? "" : ""
                     font.family: "SegoeIcons"
-                    font.pixelSize: model.key == "b:" ? 20 : 28
-                    color: model.key == "b:" ? Look.text : Look.folder
+                    font.pixelSize: model.kind == AppRowKind.GridBack ? 20 : 28
+                    color: model.kind == AppRowKind.GridBack ? Look.text : Look.folder
                 }
                 Text {
                     x: 4
@@ -829,14 +891,16 @@ AppsMenuWindow : Window {
                     acceptedButtons: Dil.LeftButton | Dil.RightButton
                     onClicked: (mouse) => {
                         if (mouse.button == Dil.RightButton) {
-                            if (!model.folder) { tileMenu.show(model.key, mouse.x, mouse.y) }
+                            if (!model.folder) {
+                                rowMenu.read(model.key)
+                                rowMenu.popup(tileArea, mouse.x, mouse.y)
+                            }
                         } else {
                             AppsMenu.activate(model.key)
                             if (model.folder) { menu.sel = -1 }
                         }
                     }
                 }
-                AppRowMenu { id: tileMenu }
             }
         }
     }

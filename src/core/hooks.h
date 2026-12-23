@@ -9,6 +9,11 @@ namespace winzee {
 HRESULT InstallHooks();
 void    RemoveHooks();
 
+// One line on the hooks as InstallHooks left them, for shell.log: Windows'
+// build, the build the hooks were last checked on, and which are on, switched
+// off (ipc.h kRegHooksOff) or could not be made. "" before InstallHooks.
+const wchar_t* HooksNote();
+
 // What Explorer is answered for TaskbarLocation (hooks.cpp): the user's own
 // saved value (wz::SavedTaskbarLocation), or wz::kLocationNotSaved to read the
 // registry as it is.

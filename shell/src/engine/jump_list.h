@@ -56,11 +56,11 @@ std::wstring ResolveAppIdOfWindow(HWND hwnd);
 // window open).
 std::wstring ResolveAppIdOfPath(const std::wstring& path);
 // The name Windows gives an AppID's jump list files (a CRC-64 of it, in hex),
-// without folder or extension. For tools/jumpprobe.
+// without folder or extension.
 std::wstring JumpListFileName(const std::wstring& appId);
 
 // Winzoo's lookup, as it was: GetJumpListItems' fallback, and for comparing
-// the two (tools/jumpprobe).
+// the two.
 std::vector<JumpListItem> ScanForJumpListItems(HWND hwnd, const std::wstring& exePath, int maxItems = 10,
                                                const std::wstring* shortcut = nullptr);
 

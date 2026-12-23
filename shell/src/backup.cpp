@@ -644,8 +644,10 @@ std::string import_backup(const Json& root)
     }
 
     // Everything below in one transaction, and the bars and windows made
-    // again once, as it ends (settings::Batch).
+    // again once, as it ends (settings::Batch). All of it or none: a list
+    // winzee.db refuses (store::write_failures) gives the whole import up.
     settings::Batch batch;
+    const unsigned  write_failures = store::write_failures();
 
     // Format 2 writes the user's folders as %VARS%: expanded for this user.
     const Json* format   = root.get("winzee");
@@ -752,20 +754,6 @@ std::string import_backup(const Json& root)
             }
         store::set_picks(all);
     }
-    // Windows' End task, as Winzee's window switches it.
-    if (const Json* win = root.get("windows"))
-        if (const Json* et = win->get("taskbarEndTask"); et && et->type == Json::Bool && et->b != end_task_setting::on())
-            end_task_setting::set(et->b);
-    // winzee.dll's options: written now, read by it at Explorer's next start.
-    if (const Json* ex = root.get("explorer"); ex && ex->type == Json::Obj)
-        for (const wchar_t* name : kDllOptions)
-        {
-            const Json* v = ex->get(store::narrow(name).c_str());
-            if (v && v->type == Json::Num)
-                WriteRegDword(name, (DWORD)whole(v->n, 0, 0xFFFFFFFF));
-            else
-                ::RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegRoot, name);   // not set there: Winzee's default
-        }
     if (const Json* order = root.get("trayOrder"); order && order->type == Json::Arr)
     {
         std::vector<std::string> keys;
@@ -845,10 +833,36 @@ std::string import_backup(const Json& root)
     }
     if (skipped)
         dil::log_info("winzee", "backup: %d setting(s) in the file skipped (unknown or of another kind)", skipped);
-    // Said when it was not kept: the pins are then as they were, and
-    // "Imported" was shown all the same.
-    if (!batch.finish())
+    // Not kept: nothing of it is. A list refused takes the rest back with it
+    // (abandon); a commit refused has rolled everything back already, and the
+    // settings -- set on Cfg as they were read -- are read again from
+    // winzee.db, so none of them is written later.
+    if (store::write_failures() != write_failures)
+    {
+        batch.abandon();
         return tr("Winzee's own data (winzee.db) could not be written");
+    }
+    if (!batch.finish())
+    {
+        settings::reload();
+        return tr("Winzee's own data (winzee.db) could not be written");
+    }
+    // What is kept outside winzee.db, only once the import stands: the
+    // registry has no part in its transaction and cannot be taken back.
+    // Windows' End task, as Winzee's window switches it.
+    if (const Json* win = root.get("windows"))
+        if (const Json* et = win->get("taskbarEndTask"); et && et->type == Json::Bool && et->b != end_task_setting::on())
+            end_task_setting::set(et->b);
+    // winzee.dll's options: written now, read by it at Explorer's next start.
+    if (const Json* ex = root.get("explorer"); ex && ex->type == Json::Obj)
+        for (const wchar_t* name : kDllOptions)
+        {
+            const Json* v = ex->get(store::narrow(name).c_str());
+            if (v && v->type == Json::Num)
+                WriteRegDword(name, (DWORD)whole(v->n, 0, 0xFFFFFFFF));
+            else
+                ::RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegRoot, name);   // not set there: Winzee's default
+        }
     return "";
 }
 

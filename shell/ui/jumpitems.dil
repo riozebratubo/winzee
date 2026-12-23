@@ -5,7 +5,7 @@
 //     JumpHeading { jumps: wm.jumps }
 //     Instantiator {
 //         model: wm.jumps.rows.length
-//         delegate: JumpItem { row: wm.jumps.rows[index]; screenName: wm.screen }
+//         delegate: JumpItem { jump: wm.jumps.rows[index]; screenName: wm.screen }
 //     }
 //     MenuSeparator { visible: wm.jumps.rows.length > 0 }
 
@@ -31,14 +31,15 @@ JumpHeading : MenuItem {
 JumpItem : MenuItem {
     id: jumpItem
 
-    property JumpRow row: JumpRow {}
+    // (Not `row`: MenuItem has an element of that id.)
+    property JumpRow jump: JumpRow {}
     property string  screenName: ""
-    readonly property bool head: jumpItem.row.isHeading
+    readonly property bool head: jumpItem.jump.isHeading
 
-    text: jumpItem.row.name
+    text: jumpItem.jump.name
     enabled: !jumpItem.head
     font.weight: jumpItem.head ? Font.DemiBold : 0
-    onTriggered: { Jumps.open(jumpItem.row, jumpItem.screenName) }
+    onTriggered: { Jumps.open(jumpItem.jump, jumpItem.screenName) }
 
     Rectangle {
         visible: jumpItem.head

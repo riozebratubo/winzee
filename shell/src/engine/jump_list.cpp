@@ -12,7 +12,7 @@
 #define _UNICODE
 #endif
 #ifndef NOMINMAX
-#define NOMINMAX   // std::min below, not windows.h's macro (tools/jumpprobe builds without it)
+#define NOMINMAX   // std::min below, not windows.h's macro
 #endif
 #include "src/engine/jump_list.h"
 #include "src/engine/path_util.h"
@@ -167,8 +167,7 @@ static std::wstring FindShortcutForExe(const std::wstring& exePath)
 // --------------------------------------------------------------------------
 // AutomaticDestinations-ms file reader (OLE Structured Storage)
 // --------------------------------------------------------------------------
-// System.AppUserModel.ActivationContext (not in every SDK's propkey.h; its
-// key as tools\jumpprobe -props printed it).
+// System.AppUserModel.ActivationContext (not in every SDK's propkey.h).
 static const PROPERTYKEY kPKEY_ActivationContext = {
     { 0x9F4C2855, 0x9F79, 0x4B39, { 0xA8, 0xD0, 0xE1, 0xD4, 0x2D, 0xE1, 0xD5, 0xF3 } }, 20 };
 
@@ -333,7 +332,7 @@ static void ExtractFromShellLink(IShellLinkW* link, JumpListItem& item, bool tas
         if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&ps))) && ps) {
             // A string property, as an LPWSTR or a BSTR (Winzee: a packaged
             // app's task keeps its title as a BSTR -- Snipping Tool's were
-            // named by their AppID, tools\jumpprobe -props).
+            // named by their AppID).
             auto text = [&](const PROPERTYKEY& key) {
                 std::wstring out;
                 PROPVARIANT  pv;
@@ -426,7 +425,7 @@ static std::wstring PathOfShellItem(IShellItem* item)
 // in order of use, each with the number of the stream holding its link (its
 // name in hex), whether the user pinned it in the jump list (pin >= 0, the
 // place among the pins) and its path. Layout from version 2 on (Windows 10
-// and 11), as tools\destlist-probe.py reads it (version 6 on this machine): a 32-byte
+// and 11), checked against version 6: a 32-byte
 // header (version, count, pinned count, ...), then
 // per entry 0x58 its stream number, 0x64 its last use (FILETIME), 0x6C its
 // pin, 0x80 its path's length in characters, 0x82 the path, 4 bytes more.
@@ -810,8 +809,8 @@ static std::vector<JumpListItem> ReadCustomDestinations(const std::wstring& file
 // --------------------------------------------------------------------------
 // Winzee: a CustomDestinations file read by its structure, its sections in
 // order (the scan above gives every item "Tasks", and an
-// app whose file also asks for Windows' Recent list -- three on this machine,
-// tools\customdest-categories.py -- showed its tasks alone).
+// app whose file also asks for Windows' Recent list -- three on this machine --
+// showed its tasks alone).
 //
 //   u32 version (2), u32 sections, u32 reserved; per section a u32 type:
 //     0 the app's own:  u16 name length, UTF-16 name, u32 count, items
@@ -1421,8 +1420,7 @@ std::vector<JumpListItem> ScanForJumpListItems(HWND hwnd, const std::wstring& ex
 // 0x92C64265D32139A4, initial value all ones, no final xor -- over the AppID
 // upper-cased in UTF-16LE, in hex without leading zeros. Checked on this
 // machine against Explorer's well-known f01b4d95cf55d32a and Firefox's,
-// Windows Terminal's, VS Code's and Settings' files
-// (tools\jumplist-appid-probe.py, tools\jumplist-window-appids.ps1).
+// Windows Terminal's, VS Code's and Settings' files.
 //
 // So with the AppID there is nothing to search: Winzoo's scan opened up to 30
 // compound files, or read every task file's first 64 KB and took the first
@@ -1580,8 +1578,8 @@ std::vector<JumpListItem> GetJumpListItems(HWND hwnd, const std::wstring& exePat
     // A classic app that set none: the one Explorer makes up for its window
     // (the shell's app resolver), which names its jump list's files. Before,
     // such an app's files were searched for (Winzoo's scan, ~50 ms, and able
-    // to take another app's): tools\jumplist-implicit-scan.py found seven
-    // classic apps' lists on this machine under exactly these names.
+    // to take another app's). Seven classic apps' lists were found on
+    // this machine under exactly these names.
     if (appId.empty())
         appId = ResolveAppIdOfWindow(hwnd);
     // A Store app pinned from the apps menu ("shell:AppsFolder\<AppID>", no

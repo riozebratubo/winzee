@@ -2,14 +2,13 @@
 //
 // The frame thread draws the bars and must never wait on the shell or the
 // disk, so launches, shortcut reads, icon checks, Windows' own dialogs and
-// the like each run on a thread of their own. Each of them was written out
-// as `std::thread([...] { ... }).detach();` -- some forty-five of them -- and
-// a detached thread is nobody's: not counted, not named, still running into
-// the process's own teardown when the shell ends (its statics going under
-// it), and a thread that could not be started ended the shell (the build has
-// no exceptions: std::thread's failure is an abort).
+// the like each run on a thread of their own, started by work::run(). Never
+// by `std::thread(...).detach()`: a detached thread is nobody's -- not
+// counted, not named, still running as the process's statics go -- and one
+// that cannot be started ends the shell (the build has no exceptions:
+// std::thread's failure is an abort).
 //
-// work::run() starts the same thread, and keeps track of it:
+// work::run() starts the thread and keeps track of it:
 //   - named, so shell.log can say which work did not start or did not end;
 //   - a thread that cannot be started is said and the work skipped, the
 //     shell goes on;
@@ -21,8 +20,8 @@
 // Not a pool: much of this work is one long wait (a modal dialog open for
 // minutes, a launch waiting on a cold shell, a COM call into another
 // process), and a few fixed workers would queue everything else behind it.
-// One short-lived thread per piece of work is the right shape here; what was
-// missing is that somebody owns them.
+// One short-lived thread per piece of work is the right shape here, as long
+// as somebody owns them.
 //
 // A piece of work that may last (a dialog of Windows' own the user leaves
 // open, a watcher that runs for the shell's life) says so with `Lasting`:

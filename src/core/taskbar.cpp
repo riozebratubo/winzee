@@ -48,7 +48,7 @@ constexpr UINT kFirstHideMs = 1500;
 // Not shorter, even with winzee's bars already up (an Explorer restarted under
 // a running shell): hidden 0.3 s after Explorer showed it, while Explorer was
 // still starting, its bar and the work area flipped for six seconds instead
-// of one blip (tried; tools/out/restart9*).
+// of one blip (tried).
 constexpr UINT kWatchdogMs  = 2000;
 
 // Restoring the auto-hide state: checked kRestoreCheckMs after each ask, asked
@@ -135,7 +135,7 @@ std::atomic<UINT> g_notifyMsg{ 0 };
 // Waking from sleep the monitors come back in steps, and Explorer moves its
 // auto-hide bars across them; one of its secondary bars can hold the edge the
 // primary asks for, and the primary is left off auto-hide (ABM_GETSTATE 0 after
-// the "already hidden on this side" message, tools/autohide-probe.py) -- its strip
+// the "already hidden on this side" message) -- its strip
 // reserved again under winzee's bar. HideNow switches
 // auto-hide on only as it first hides the bar, so nothing put it back.
 //
@@ -408,7 +408,7 @@ void CALLBACK OnUncloaked(HWINEVENTHOOK, DWORD, HWND hwnd, LONG obj, LONG child,
 // Explorer's Win+X menu is placed against its own taskbar, hidden for
 // winzee's: with winzee's bar at the top it still opened at the primary
 // monitor's bottom-left, hanging past the bottom edge (an Xaml_WindowedPopupClass
-// at 2,195-285,1086 on a 1080-high monitor; tools/winx-probe.py).
+// at 2,195-285,1086 on a 1080-high monitor).
 // A popup of Explorer's that reaches past its monitor's bottom edge is one
 // placed against that hidden bar -- an ordinary menu Windows keeps on the
 // monitor -- so it is moved to just under winzee's bar (the work area's

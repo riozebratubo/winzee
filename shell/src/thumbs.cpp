@@ -161,7 +161,7 @@ void peek(HWND target)
     }
     // Windows refuses while its own "Enable Peek" is off (Performance
     // Options; HKCU\Software\Microsoft\Windows\DWM\EnableAeroPeek = 0):
-    // 0x80070032, "not supported" (tools\peek-probe.py). Said once.
+    // 0x80070032, "not supported". Said once.
     static bool told = false;
     if (!told)
     {

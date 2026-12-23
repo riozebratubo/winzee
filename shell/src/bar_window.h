@@ -14,6 +14,10 @@
 
 namespace wz {
 
+// A bar window's title: what ui/bar.dil's BarWindow says in `title`, and what
+// its windows are found by. Keep the two the same.
+inline constexpr wchar_t kBarTitle[] = L"winzee bar";
+
 // The bar shown on the monitor named `screen` (Screen.name, "\\.\DISPLAY1").
 // A hidden bar (one not wanted there) never counts: nothing it says about
 // where things are is on screen. "" (the floating bar, dragged anywhere):

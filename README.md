@@ -141,6 +141,8 @@ The build scripts find the Visual Studio the machine has (the newest with the MS
 
 `build_package.bat` makes what a release is: the single installer, `out\winzee-<version>-setup.exe`, with the files packed into it. The version is the one in `shell\Manifest.json` (and `package\Manifest.json`, which must say the same).
 
+`github_release.bat` makes the release itself: it asks for the version, runs `build_package.bat`, tags the current commit and drafts the GitHub release with the installer and the list of commits since the previous one. It needs the [GitHub CLI](https://cli.github.com), logged in.
+
 ### Tests
 
 `tests\` holds Winzee's automated tests, a CMake project of its own built with DIL's test framework (DIL's `docs/TESTING.md`). They cover the shell's logic that needs no desktop around it: the clock's patterns, the backup file's reader and writer, what an import says before it is done, the saved order of buttons and icons, and the apps menu's search. From the Winzee folder:
@@ -152,8 +154,6 @@ ctest --test-dir build\tests -C Release -L dil --output-on-failure
 ```
 
 or, from the DIL checkout, `.\tests\dil-test.ps1 -Suites <winzee>\tests`. See `tests\README.md` for what is covered and what to add next.
-
-Some comments in the source point at `tools\...` scripts and notes (probes written while a problem was studied). Those are development aids kept outside this repository; nothing in the build needs them, and `WINZEE_BUILD_TOOLS` stays off.
 
 ### The development scripts
 

@@ -10,7 +10,7 @@ namespace app {
 
 // The event that asks a running shell to end, cleanly: its bars give their
 // screen space back (ABM_REMOVE) before it goes. Set by winzee_install
-// (--uninstall, --quit-shell) and by tools\probe-shell-windows.ps1.
+// (--uninstall, --quit-shell).
 // Never end the shell with TerminateProcess: a bar killed so can leave its
 // strip reserved until Explorer restarts.
 inline constexpr const wchar_t* kQuitEventName = kShellQuitEvent;

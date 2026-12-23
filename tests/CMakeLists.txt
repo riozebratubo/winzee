@@ -57,3 +57,15 @@ dil_add_test(saved_order_test
 dil_add_test(fuzzy_test
     SOURCES  fuzzy_test.cpp "${SHELL}/src/engine/fuzzy.cpp"
     INCLUDES "${SHELL}")
+
+# winzee.db's lists on a database of the test's own (shell/src/store.cpp,
+# shell/src/winzee.qry): read back as written, written whole or not at all.
+dil_add_test(store_test
+    SOURCES  store_test.cpp "${SHELL}/src/store.cpp"
+    INCLUDES "${SHELL}")
+dil_add_queries(store_test "${SHELL}/src/winzee.qry")
+
+# The link's records as either side reads them (include/winzee/ipc.h).
+dil_add_test(ipc_test
+    SOURCES  ipc_test.cpp
+    INCLUDES "${SHELL}/../include")

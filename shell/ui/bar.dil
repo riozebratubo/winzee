@@ -17,6 +17,8 @@ import "globals.dil"
 import "barmenu.dil"
 import "pinmenu.dil"
 import "powermenu.dil"
+import "calendarmenu.dil"
+import "barmainmenu.dil"
 import "api_clock.dil"
 import "api_jumps.dil"
 import "api_tasks.dil"
@@ -1132,14 +1134,14 @@ BarWindow : AppBarWindow {
                     delegate: MenuItem {
                         id: morePin
                         // Its row among the bar's pins (the ones shown come first).
-                        readonly property int  row: bar.pinShown + index
-                        readonly property bool here: morePin.row < bar.pins.count
-                        text: morePin.here ? bar.pins.get(morePin.row).name : ""
-                        icon.source: morePin.here ? bar.pins.get(morePin.row).icon : ""
+                        readonly property int  at: bar.pinShown + index
+                        readonly property bool here: morePin.at < bar.pins.count
+                        text: morePin.here ? bar.pins.get(morePin.at).name : ""
+                        icon.source: morePin.here ? bar.pins.get(morePin.at).icon : ""
                         onTriggered: {
                             if (!morePin.here) { return }
-                            let p = bar.pins.get(morePin.row)
-                            if (p.group) { pinMore.showGroup(morePin.row) }
+                            let p = bar.pins.get(morePin.at)
+                            if (p.group) { pinMore.showGroup(morePin.at) }
                             else { Pins.launchPin(p.path, bar.screenName) }
                         }
                         MouseArea {
@@ -1147,7 +1149,7 @@ BarWindow : AppBarWindow {
                             acceptedButtons: Dil.RightButton
                             onClicked: {
                                 if (!morePin.here) { return }
-                                let r = morePin.row
+                                let r = morePin.at
                                 pinMoreMenu.close()
                                 pinMore.showItemMenu(r)
                             }
@@ -1594,17 +1596,17 @@ BarWindow : AppBarWindow {
                         // accent, a minimized one dimmed (they all looked alike).
                         // Its row (moreRow: with the window in front kept on
                         // the row, the button it took the place of first).
-                        readonly property int  row: bar.moreRow(index, bar.swapIn, bar.taskShown)
-                        readonly property bool here: moreItem.row < bar.tasks.count
-                        text: moreItem.here ? bar.tasks.get(moreItem.row).title : ""
-                        icon.source: moreItem.here ? bar.tasks.get(moreItem.row).icon : ""
-                        font.weight: moreItem.here && bar.tasks.get(moreItem.row).active ? Font.DemiBold : 0
+                        readonly property int  at: bar.moreRow(index, bar.swapIn, bar.taskShown)
+                        readonly property bool here: moreItem.at < bar.tasks.count
+                        text: moreItem.here ? bar.tasks.get(moreItem.at).title : ""
+                        icon.source: moreItem.here ? bar.tasks.get(moreItem.at).icon : ""
+                        font.weight: moreItem.here && bar.tasks.get(moreItem.at).active ? Font.DemiBold : 0
                         textColor: !moreItem.here ? Theme.onSurface
-                                 : bar.tasks.get(moreItem.row).flashing ? Look.attention   // as its button
-                                 : bar.tasks.get(moreItem.row).minimized ? Theme.disabledText
+                                 : bar.tasks.get(moreItem.at).flashing ? Look.attention   // as its button
+                                 : bar.tasks.get(moreItem.at).minimized ? Theme.disabledText
                                  : Theme.onSurface
                         onTriggered: {
-                            if (moreItem.here) { Tasks.activateButton(bar.tasks.get(moreItem.row).key) }
+                            if (moreItem.here) { Tasks.activateButton(bar.tasks.get(moreItem.at).key) }
                         }
                         // A right click: the window's menu, from the "+N" button
                         // (it had none). A stack button's entry: the window it
@@ -1614,7 +1616,7 @@ BarWindow : AppBarWindow {
                             acceptedButtons: Dil.RightButton
                             onClicked: {
                                 if (!moreItem.here) { return }
-                                let row = bar.tasks.get(moreItem.row)
+                                let row = bar.tasks.get(moreItem.at)
                                 taskMoreMenu.close()
                                 moreWinMenu.show(Tasks.frontKey(row.key), row.stack > 0 ? row.key : "")
                             }
@@ -1702,56 +1704,7 @@ BarWindow : AppBarWindow {
             // date as Windows writes them, a month to page through, and
             // Windows' notifications a click away. Out from the bar at the
             // clock, as the other menus, on any edge.
-            BarMenu {
-                id: calendarMenu
-                menuWidth: 340
-                // Opened on today, picked: selectedDate below is read once,
-                // when the menu is made, and a day clicked since moves it too.
-                // The grid's "today" ring follows the date by itself.
-                onAboutToShow: {
-                    calendarView.selectedDate = Date.today()
-                    calendarView.showDate(Date.today())
-                }
-
-                Column {
-                    width: 324
-                    spacing: 4
-                    topPadding: 4   // the time off the menu's top edge
-                    Text {
-                        x: 12
-                        text: Clock.timeWithSeconds()
-                        font.pixelSize: 34
-                        font.weight: Font.Light
-                        color: Look.text
-                    }
-                    Text {
-                        x: 12
-                        text: Clock.longDate()
-                        font.pixelSize: 16 * 4 / 3   // 16 pt (the user's choice)
-                        // The popout's own text colour, as the time and the month
-                        // (the accent stood out from them; the user's choice).
-                        color: Look.text
-                    }
-                    DatePicker {
-                        id: calendarView
-                        width: 324
-                        showModeToggle: false
-                        fontSize: 16 * 4 / 3   // 16 pt, not Fluent's 14 px body (the user's choice)
-                        headerFontSize: 14 * 4 / 3   // the month-year button: 14 pt (the same)
-                        selectedDate: Date.today()
-                        wheelEnabled: true
-                    }
-                }
-                MenuSeparator {}
-                MenuItem {
-                    text: dTr("Notifications")
-                    onTriggered: { Clock.openNotifications() }
-                }
-                MenuItem {
-                    text: dTr("Date and time settings")
-                    onTriggered: { Clock.openDateTimeSettings() }
-                }
-            }
+            CalendarMenu { id: calendarMenu }
         }
 
         // Win+B (bar.trayKeyed): what has the keyboard then -- an item of its
@@ -1949,10 +1902,20 @@ BarWindow : AppBarWindow {
                 id: chevronArea
                 anchors.fill: parent
                 hoverEnabled: true
+                // Named, as every other button of the bar.
+                ToolTip.text: dTr("Show hidden icons")
+                ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && !overflowMenu.opened && bar.trayDragKey == ""
+                ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: {
                     AppsMenu.close()
                     overflowMenu.openOut()
                 }
+            }
+            Timer {
+                id: overflowClose
+                interval: 500
+                repeat: false
+                onTriggered: { overflowMenu.close() }
             }
             BarMenu {
                 id: overflowMenu
@@ -1964,6 +1927,7 @@ BarWindow : AppBarWindow {
                            + (overflowGrid.columns - 1) * Cfg.trayIconMargin.value + 16
                 // Closed: the keys are the bar's again, while it has them.
                 onClosed: {
+                    overflowClose.stop()
                     bar.overKeyAt = -1
                     if (bar.trayKeyed) { trayKeys.forceActiveFocus() }
                 }
@@ -2022,7 +1986,18 @@ BarWindow : AppBarWindow {
                             keyed: bar.overKeyAt >= 0 && index == Math.min(bar.overflow.count - 1, bar.overKeyAt)
                             height: bar.trayCellH
                             cornerR: bar.cornerR
-                            onUsed: { overflowMenu.close() }
+                            // A first left click: up a little longer, so the
+                            // second click of a double one lands on the icon
+                            // too (some apps open only on a double click).
+                            onUsed: (wait) => {
+                                overflowClose.stop()
+                                if (wait) {
+                                    overflowClose.interval = Tray.doubleClickTime()
+                                    overflowClose.start()
+                                } else {
+                                    overflowMenu.close()
+                                }
+                            }
                             // Dragged out of the grid: back on the bar.
                             onDropped: (x, y) => {
                                 if (x < 0 || y < 0 || x > overflowGrid.width || y > overflowGrid.height) {
@@ -2049,9 +2024,25 @@ BarWindow : AppBarWindow {
             color: langArea.containsMouse ? Look.buttonHover : "transparent"
             radius: bar.cornerR
 
+            // Across a horizontal bar: as wide as it is (the box follows it).
             Text {
                 id: langText
+                visible: !bar.vertical
                 anchors.centerIn: parent
+                text: bar.language
+                font.pixelSize: Cfg.barFontPx
+                color: Look.text
+            }
+            // On a vertical bar: within the bar's width, shrunk to fit as the
+            // clock is ("EN-US" at the bar's text size is wider than a bar 40
+            // thick).
+            Text {
+                visible: bar.vertical
+                anchors.centerIn: parent
+                width: langBox.width - 4
+                horizontalAlignment: Text.AlignHCenter
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 7
                 text: bar.language
                 font.pixelSize: Cfg.barFontPx
                 color: Look.text
@@ -2060,6 +2051,10 @@ BarWindow : AppBarWindow {
                 id: langArea
                 anchors.fill: parent
                 hoverEnabled: true
+                // Named, as every other button of the bar.
+                ToolTip.text: dTr("Input language: %1").arg(bar.language)
+                ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && !langMenu.opened
+                ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: (mouse) => {
                     bar.langList = Clock.languages()
                     bar.langNow = Clock.currentLanguage()
@@ -2137,61 +2132,11 @@ BarWindow : AppBarWindow {
             }
         }
 
-        Menu {
+        BarMainMenu {
             id: mainMenu
-            // Opened at the mouse, but the work area (which ends at the bar)
-            // pushes it clear of the bar: kept Cfg.menuGap.value from it, as the
-            // buttons' menus are, not the Fluent margin's 12 px.
-            topMargin: Cfg.position == BarPosition.Top ? Cfg.menuGap.value : -1
-            bottomMargin: Cfg.position == BarPosition.Bottom ? Cfg.menuGap.value : -1
-            leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-            rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-            MenuItem {
-                text: dTr("Run...")
-                onTriggered: { AppsMenu.action(AppsAction.Run) }
-            }
-            MenuItem {
-                text: dTr("Task Manager")
-                onTriggered: { AppsMenu.action(AppsAction.TaskManager) }
-            }
-            PowerMenu {
-                title: dTr("Power")
-                updatesPending: bar.updatesPending
-            }
-            MenuSeparator {}
-            MenuItem {
-                text: dTr("Pin a program...")
-                onTriggered: { Pins.askPinProgram(bar.screenName) }
-            }
-            MenuItem {
-                text: dTr("New pinned group...")
-                onTriggered: { Pins.newGroup(bar.screenName) }
-            }
-            // The Recycle Bin as a pin (src/pins.h): opened by a click, files
-            // dropped on it go into it, its menu empties it.
-            MenuItem {
-                visible: !bar.binPinned
-                text: dTr("Pin the Recycle Bin")
-                onTriggered: { Pins.pinRecycleBin(bar.screenName) }
-            }
-            MenuItem {
-                text: dTr("Rebuild icon cache")
-                onTriggered: { Host.rebuildIcons() }
-            }
-            MenuSeparator {}
-            MenuItem {
-                text: dTr("Settings...")
-                onTriggered: { Host.openSettings() }
-            }
-            MenuSeparator {}
-            MenuItem {
-                text: dTr("Restart Winzee")
-                onTriggered: { Host.restart() }
-            }
-            MenuItem {
-                text: dTr("Exit Winzee")
-                onTriggered: { Host.quit() }
-            }
+            screenName: bar.screenName
+            updatesPending: bar.updatesPending
+            binPinned: bar.binPinned
         }
     }
 

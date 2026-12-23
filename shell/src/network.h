@@ -7,7 +7,7 @@
 //
 // The class is undocumented. Its shape, from Microsoft's public symbols for
 // windowsudk.shellcommon.dll (cdb: the interfaces' vtables, in order) and
-// checked at runtime (tools/netprobe):
+// checked at runtime:
 //   INetworkIconStatics {F3785C6D-CB18-598D-AA7C-D6B50109A683}, after
 //   IInspectable's six slots: 6 GetPrimaryIconInfo(out INetworkIconInfo),
 //   7 add_PrimaryIconInfoChanged(handler, out token), 8 remove_...(token).

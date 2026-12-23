@@ -47,8 +47,10 @@ TrayButton : Rectangle {
     signal dragMoved(real x, real y)
     signal dropped(real x, real y)
     signal dragCanceled()
-    // A click handed to the app (the overflow closes on it).
-    signal used()
+    // A click handed to the app (the overflow closes on it). `wait`: a first
+    // left click, which a second may follow -- the overflow stays up for
+    // Windows' double-click time, so the second lands on the icon too.
+    signal used(bool wait)
     property bool moved: false
     property real pressX: 0
     property real pressY: 0
@@ -259,10 +261,13 @@ TrayButton : Rectangle {
                          mouse.button == Dil.RightButton ? ClickButton.RightClick
                              : mouse.button == Dil.MiddleButton ? ClickButton.MiddleClick : ClickButton.LeftClick,
                          false)
-            btn.used()
+            btn.used(mouse.button == Dil.LeftButton)
         }
         onDoubleClicked: (mouse) => {
-            if (mouse.button == Dil.LeftButton) { Tray.click(btn.key, ClickButton.LeftClick, true) }
+            if (mouse.button == Dil.LeftButton) {
+                Tray.click(btn.key, ClickButton.LeftClick, true)
+                btn.used(false)
+            }
         }
     }
 }

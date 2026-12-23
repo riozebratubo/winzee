@@ -443,7 +443,7 @@ bool AnswerIconRect(const COPYDATASTRUCT* cds, LRESULT& result)
             continue;
         // Message 1: the top-left corner. Message 2: the size -- Windows adds
         // it to the corner (ManagedShell sends the bottom-right corner;
-        // measured with tools\trayrectprobe: right came out as
+        // measured: right came out as
         // left + what was sent).
         if (q->message == 1)
             result = MAKELONG(r.left, r.top);

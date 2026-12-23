@@ -319,7 +319,7 @@ bool window_rgba(HWND hwnd, int size, std::vector<uint8_t>& rgba, int& width, in
     //    every process), or a window that set it. Taken as its own, at 40 px
     //    it passed this step whenever the window was slow to answer
     //    WM_GETICON -- Calibre, busy loading its library as it opened -- and
-    //    the button kept the generic icon (tools\window-icon-dump.ps1). The program's
+    //    the button kept the generic icon. The program's
     //    artwork (step 3) instead.
     static const HICON generic = ::LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
     HICON own      = nullptr;
@@ -375,8 +375,8 @@ bool window_rgba(HWND hwnd, int size, std::vector<uint8_t>& rgba, int& width, in
     // 2. Small or none: the app's icon by its AppUserModelID, as Windows'
     //    taskbar shows it (shell:AppsFolder\<aumid>). A packaged app's frame
     //    (Calculator's ApplicationFrameWindow) gives no icon at all and its
-    //    process is ApplicationFrameHost's: it had Windows' generic one
-    //    (tools\window-icon-probe.ps1). An ID with no app in the
+    //    process is ApplicationFrameHost's: it had Windows' generic one.
+    //    An ID with no app in the
     //    Apps folder (some unpackaged apps set one) finds nothing: step 3.
     if (!ok)
     {

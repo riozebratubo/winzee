@@ -1,6 +1,6 @@
 // Jumps's controller: what ui/api_jumps.dil's functions do (`global Jumps
 // controller`; the interface, ui::JumpsController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_jumps.dil.h"

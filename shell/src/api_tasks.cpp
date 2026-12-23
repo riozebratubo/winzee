@@ -1,6 +1,6 @@
 // Tasks's controller: what ui/api_tasks.dil's functions do (`global Tasks
 // controller`; the interface, ui::TasksController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_tasks.dil.h"

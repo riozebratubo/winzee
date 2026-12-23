@@ -32,9 +32,8 @@ dil::Model<ui::PinRow>* rows_for(const std::string& screen);
 void names_changed();
 // The monitors changed (tasks.cpp, the tracker's on_displays): each bar's
 // list read again. A bar is kept by its output's name (\\.\DISPLAYn), and
-// Windows can give that name to the other monitor across a sleep: the bar
-// kept showing the list of the monitor the name had before -- both bars
-// showed the secondary's pins, the primary's looked lost.
+// Windows can give that name to the other monitor across a sleep: each bar
+// must then show the list of the monitor that has its name now.
 void displays_changed();
 
 // The name a monitor's own pinned list (`list`) is kept under, for the bar

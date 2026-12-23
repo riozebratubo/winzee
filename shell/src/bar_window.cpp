@@ -15,7 +15,6 @@ namespace wz {
 
 namespace {
 
-constexpr wchar_t kBarTitle[] = L"winzee bar";
 
 // A window of this (the frame) thread's: the bars are its windows, as every
 // DIL window is. Asked first, so the title is read only from those: for a

@@ -1,4 +1,5 @@
 #include "src/tray.h"
+#include "src/frame_thread.h"
 #include "src/tr.h"
 
 #include "src/clock.h"
@@ -538,7 +539,7 @@ bool is_security_health(const Item& it)
         const UINT n             = ::GetSystemDirectoryW(sys, MAX_PATH);
         return n && n < MAX_PATH ? store::narrow(std::wstring(sys) + L"\\SecurityHealthSystray.exe") : std::string();
     }();
-    return !want.empty() && _stricmp(it.exe.c_str(), want.c_str()) == 0;
+    return !want.empty() && store::same_path(it.exe, want);
 }
 
 // ---- A new icon starts where Windows' own Settings put it
@@ -1078,6 +1079,7 @@ namespace {
 // The bar on `screen`'s own rows, made (and filled) the first time it asks.
 ScreenRows& screen_rows(const std::string& screen)
 {
+    WZ_FRAME_THREAD();
     auto it = g_screens.find(screen);
     if (it == g_screens.end())
     {

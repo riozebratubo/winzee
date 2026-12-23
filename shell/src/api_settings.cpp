@@ -1,6 +1,6 @@
 // SettingsUi's controller: what ui/api_settings.dil's functions do (`global SettingsUi
 // controller`; the interface, ui::SettingsUiController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_settings.dil.h"
@@ -19,6 +19,8 @@ class SettingsUiApi final : public ui::SettingsUiController
 public:
     void windowShown() override { wz::settings_ui::window_shown(); }
     std::vector<std::string> categories() const override { return wz::settings_ui::categories(); }
+    std::string firstCategory() const override { return wz::settings_ui::first_category(); }
+    ui::SettingsPage pageOf(const std::string& category) const override { return wz::settings_ui::page_of(category); }
     void showCategory(const std::string& name) override { wz::settings_ui::show_category(name); }
     void search(const std::string& text) override { wz::settings_ui::search(text); }
     void setBool(const std::string& key, bool v) override { wz::settings_ui::set_bool(key, v); }
@@ -26,6 +28,7 @@ public:
     void setText(const std::string& key, const std::string& v) override { wz::settings_ui::set_text(key, v); }
     void setColor(const std::string& key, dil::Color colour) override { wz::settings_ui::set_color(key, colour.u32()); }
     void resetAll() override { wz::settings_ui::reset_all(); }
+    void reset(const std::string& key) override { wz::settings_ui::reset(key); }
     std::string tenthsText(int v) const override { return wz::settings_ui::tenths_text(v); }
     int parseTenths(const std::string& text) const override { return wz::settings_ui::parse_tenths(text); }
     void exportSettings() override { wz::backup::export_ask(); }

@@ -1,4 +1,5 @@
 #include "src/store.h"
+#include "src/frame_thread.h"
 
 #include "winzee.qry.h"
 
@@ -9,6 +10,8 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+
+#include <string.h>   // _stricmp (same_path)
 
 #include <cmath>
 #include <map>
@@ -73,30 +76,52 @@ bool may_write(const std::string& list)
     return false;
 }
 
-// Whether a list's old rows went, before its new ones are written. Refused
-// (winzee.db busy for a moment) with the next statements getting through, the
-// new rows were written beside the old: pins at places already taken were
-// dropped, and the tray's lists became a mix of both. Said, and the list left
-// as it was. `t`, the caller's transaction, is ended
-// here then: it holds nothing.
-template <typename Result>
-bool cleared(dil::sql::Transaction& t, const char* what, Result r)
-{
-    if (r.success)
-        return true;
-    warn(what, r.summary());
-    (void)t.commit();
-    return false;
-}
+// A list (or one row) written to winzee.db: its transaction, and whether every
+// statement of it worked so far. The first that did not is said, the rest are
+// skipped, and nothing is committed -- the transaction is rolled back as this
+// goes, so a list is written whole or stays as it was (never the part of it
+// that got through a full disk or a busy file, nor new rows beside old ones
+// that were not cleared). Inside a settings::Batch this is a savepoint of its
+// transaction: only this list is taken back, and write_failures() tells the
+// batch.
+unsigned g_write_failures = 0;   // write_failures()
 
-// A list's row that was not written (a full disk): said. The list was saved
-// without it, and nothing told why it came back short.
-template <typename Result>
-void said_if_not(const char* what, Result r)
+class Write
 {
-    if (!r.success)
-        warn(what, r.summary());
-}
+public:
+    explicit Write(const char* what) : what_(what), t_(g_db)
+    {
+        if (!t_.ok())
+            fail(g_db.error());
+    }
+    // One statement's result: false once anything failed.
+    template <typename Result>
+    bool step(Result r)
+    {
+        if (ok_ && !r.success)
+            fail(r.summary());
+        return ok_;
+    }
+    bool ok() const { return ok_; }
+    // Commits when everything worked. False: nothing of it was written.
+    bool done()
+    {
+        if (ok_ && !t_.commit())
+            fail(g_db.error());
+        return ok_;
+    }
+
+private:
+    void fail(const std::string& why)
+    {
+        ok_ = false;
+        ++g_write_failures;
+        warn(what_, why + " (nothing of it written)");
+    }
+    const char*           what_;
+    dil::sql::Transaction t_;
+    bool                  ok_ = true;
+};
 
 std::string pins_name(int list, const std::string& monitor)
 {
@@ -135,6 +160,23 @@ std::wstring widen(const std::string& s)
     return w;
 }
 
+bool same_path(const std::string& a, const std::string& b)
+{
+    if (a == b)
+        return true;
+    // ASCII alone (most paths): no conversion.
+    auto ascii = [](const std::string& s) {
+        for (unsigned char c : s)
+            if (c >= 0x80)
+                return false;
+        return true;
+    };
+    if (ascii(a) && ascii(b))
+        return _stricmp(a.c_str(), b.c_str()) == 0;
+    const std::wstring x = widen(a), y = widen(b);
+    return ::CompareStringOrdinal(x.data(), (int)x.size(), y.data(), (int)y.size(), TRUE) == CSTR_EQUAL;
+}
+
 bool open()
 {
     if (g_db.is_open())
@@ -151,7 +193,13 @@ bool open()
     ::CreateDirectoryW(dir.c_str(), nullptr);   // there already: fine
     g_folder = narrow(dir);
 
-    std::string path = g_folder + "\\winzee.db";
+    return open_at(g_folder + "\\winzee.db");
+}
+
+bool open_at(const std::string& path)
+{
+    if (g_db.is_open())
+        return true;
     if (!g_db.open(path.c_str()))
     {
         warn("open", g_db.error());
@@ -171,12 +219,15 @@ bool is_open() { return g_db.is_open(); }
 
 unsigned read_failures() { return g_read_failures; }
 
+unsigned write_failures() { return g_write_failures; }
+
 dil::sql::Database& db() { return g_db; }
 
 std::string folder() { return g_folder; }
 
 std::string meta(const char* k)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     // A failed read is "unset" to the caller, and -- as the lists' (g_unread)
@@ -192,11 +243,15 @@ std::string meta(const char* k)
 
 void set_meta(const char* k, const std::string& v)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write(std::string("meta ") + k))
         return;
     auto r = qry::Meta::SetMeta().set_k(k).set_v(v).run(g_db);
     if (!r.success)
+    {
+        ++g_write_failures;
         warn("set_meta", r.summary());
+    }
 }
 
 // Each pinned list once read, kept until it is written (set_pins is the only
@@ -211,6 +266,7 @@ std::map<int, std::vector<std::string>> g_pin_monitors;
 
 std::vector<std::string> pins(PinList list, const std::string& monitor)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     const auto key = std::make_pair((int)list, monitor);
@@ -227,6 +283,7 @@ std::vector<std::string> pins(PinList list, const std::string& monitor)
 
 std::vector<std::string> pin_monitors(PinList list)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     auto it = g_pin_monitors.find((int)list);
@@ -242,23 +299,24 @@ std::vector<std::string> pin_monitors(PinList list)
 
 void set_pins(PinList list, const std::string& monitor, const std::vector<std::string>& paths)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write(pins_name((int)list, monitor)))
         return;
     g_pins.erase(std::make_pair((int)list, monitor));
     g_pin_monitors.erase((int)list);
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_pins", qry::Pins::ClearPins().set_list((int)list).set_monitor(monitor).run(g_db)))
-        return;
+    Write w("set_pins");
+    w.step(qry::Pins::ClearPins().set_list((int)list).set_monitor(monitor).run(g_db));
     int pos = 0;
     for (const auto& p : paths)
-        said_if_not("set_pins",
-                    qry::Pins::AddPin().set_list((int)list).set_monitor(monitor).set_pos(pos++).set_path(p).run(g_db));
-    if (!t.commit())
-        warn("set_pins", g_db.error());
+        if (!w.ok() ||
+            !w.step(qry::Pins::AddPin().set_list((int)list).set_monitor(monitor).set_pos(pos++).set_path(p).run(g_db)))
+            break;
+    w.done();
 }
 
 bool has_user_data()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return true;
     auto r = qry::Settings::AllSettings().run(g_db);
@@ -298,6 +356,7 @@ const std::map<std::string, std::string>& open_ins()
 
 std::string pin_open_in(const std::string& path)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return {};
     const auto& all = open_ins();
@@ -307,21 +366,20 @@ std::string pin_open_in(const std::string& path)
 
 void set_pin_open_in(const std::string& path, const std::string& dir)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return;
     g_open_in.reset();
-    dil::sql::Transaction t(g_db);
-    auto r = qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db);
-    if (!r.success)
-        warn("set_pin_open_in", r.summary());
-    if (dir.empty())
-        qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_open_in", g_db.error());
+    Write w("set_pin_open_in");
+    w.step(qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db));
+    if (w.ok() && dir.empty())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 std::map<std::string, std::string> pin_open_ins()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return open_ins();
@@ -329,21 +387,18 @@ std::map<std::string, std::string> pin_open_ins()
 
 void set_pin_open_ins(const std::map<std::string, std::string>& all)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
     g_open_in.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_pin_open_ins", qry::PinOptions::ClearPinOpenIns().run(g_db)))
-        return;
-    // Each row's write looked at, as the lists' (said_if_not): a backup's
-    // import said "Imported" with rows refused, and nothing told which.
-    // The same for the layouts, picks and launches below.
+    Write w("set_pin_open_ins");
+    w.step(qry::PinOptions::ClearPinOpenIns().run(g_db));
     for (const auto& [path, dir] : all)
-        if (!path.empty() && !dir.empty())
-            said_if_not("set_pin_open_ins", qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db));
-    qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_open_ins", g_db.error());
+        if (w.ok() && !path.empty() && !dir.empty())
+            w.step(qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db));
+    if (w.ok())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 // The pins' window layouts, kept as the folders are.
@@ -373,6 +428,7 @@ const std::map<std::string, std::string>& places()
 
 std::string pin_place(const std::string& path)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return {};
     const auto& all = places();
@@ -382,21 +438,20 @@ std::string pin_place(const std::string& path)
 
 void set_pin_place(const std::string& path, const std::string& place)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return;
     g_place.reset();
-    dil::sql::Transaction t(g_db);
-    auto r = qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db);
-    if (!r.success)
-        warn("set_pin_place", r.summary());
-    if (place.empty())
-        qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_place", g_db.error());
+    Write w("set_pin_place");
+    w.step(qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db));
+    if (w.ok() && place.empty())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 std::map<std::string, std::string> pin_places()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return places();
@@ -404,18 +459,18 @@ std::map<std::string, std::string> pin_places()
 
 void set_pin_places(const std::map<std::string, std::string>& all)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
     g_place.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_pin_places", qry::PinOptions::ClearPinPlaces().run(g_db)))
-        return;
+    Write w("set_pin_places");
+    w.step(qry::PinOptions::ClearPinPlaces().run(g_db));
     for (const auto& [path, place] : all)
-        if (!path.empty() && !place.empty())
-            said_if_not("set_pin_places", qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db));
-    qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_places", g_db.error());
+        if (w.ok() && !path.empty() && !place.empty())
+            w.step(qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db));
+    if (w.ok())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 // The pins' display names, kept as the folders are.
@@ -445,6 +500,7 @@ const std::map<std::string, std::string>& names()
 
 std::string pin_name(const std::string& path)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return {};
     const auto& all = names();
@@ -454,21 +510,20 @@ std::string pin_name(const std::string& path)
 
 void set_pin_name(const std::string& path, const std::string& name)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return;
     g_pin_names.reset();
-    dil::sql::Transaction t(g_db);
-    auto r = qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db);
-    if (!r.success)
-        warn("set_pin_name", r.summary());
-    if (name.empty())
-        qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_name", g_db.error());
+    Write w("set_pin_name");
+    w.step(qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
+    if (w.ok() && name.empty())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 std::map<std::string, std::string> pin_names()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return names();
@@ -476,22 +531,23 @@ std::map<std::string, std::string> pin_names()
 
 void set_pin_names(const std::map<std::string, std::string>& all)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
     g_pin_names.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_pin_names", qry::PinOptions::ClearPinNames().run(g_db)))
-        return;
+    Write w("set_pin_names");
+    w.step(qry::PinOptions::ClearPinNames().run(g_db));
     for (const auto& [path, name] : all)
-        if (!path.empty() && !name.empty())
-            said_if_not("set_pin_names", qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
-    qry::PinOptions::DropEmptyPinOptions().run(g_db);
-    if (!t.commit())
-        warn("set_pin_names", g_db.error());
+        if (w.ok() && !path.empty() && !name.empty())
+            w.step(qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
+    if (w.ok())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
 }
 
 void note_launch(const std::string& path)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || path.empty())
         return;
     const int64_t unix_s = unix_now();
@@ -517,6 +573,7 @@ double launch_score_now(double score, int64_t last, int64_t now)
 
 void drop_old_launches()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
     // Two years: long past where "how lately" still counts for anything
@@ -534,6 +591,7 @@ void drop_old_launches()
 
 void note_pick(const std::string& query, const std::string& path)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || query.empty() || path.empty() || query.find('\n') != std::string::npos)
         return;
     const int64_t     unix_s = unix_now();
@@ -549,6 +607,7 @@ void note_pick(const std::string& query, const std::string& path)
 
 std::vector<Pick> picks()
 {
+    WZ_FRAME_THREAD();
     std::vector<Pick> out;
     if (!is_open())
         return out;
@@ -575,25 +634,25 @@ std::vector<Pick> picks()
 
 void set_picks(const std::vector<Pick>& all)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_picks", qry::Picks::ClearPicks().run(g_db)))
-        return;
+    Write w("set_picks");
+    w.step(qry::Picks::ClearPicks().run(g_db));
     for (const auto& p : all)
-        if (!p.query.empty() && !p.path.empty() && p.query.find('\n') == std::string::npos && p.score > 0)
-            said_if_not("set_picks", qry::Picks::NotePick()
-                                         .set_k(p.query + "\n" + p.path)
-                                         .set_at(p.last)
-                                         .set_score(p.score)
-                                         .set_known(1)
-                                         .run(g_db));
-    if (!t.commit())
-        warn("set_picks", g_db.error());
+        if (w.ok() && !p.query.empty() && !p.path.empty() && p.query.find('\n') == std::string::npos && p.score > 0)
+            w.step(qry::Picks::NotePick()
+                       .set_k(p.query + "\n" + p.path)
+                       .set_at(p.last)
+                       .set_score(p.score)
+                       .set_known(1)
+                       .run(g_db));
+    w.done();
 }
 
 std::vector<Launch> launches()
 {
+    WZ_FRAME_THREAD();
     std::vector<Launch> out;
     if (!is_open())
         return out;
@@ -620,17 +679,15 @@ std::vector<Launch> launches()
 
 void set_launches(const std::vector<Launch>& all)
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return;
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_launches", qry::Launches::ClearLaunches().run(g_db)))
-        return;
+    Write w("set_launches");
+    w.step(qry::Launches::ClearLaunches().run(g_db));
     for (const auto& l : all)
-        if (!l.path.empty() && l.count > 0)
-            said_if_not("set_launches",
-                        qry::Launches::PutLaunch().set_path(l.path).set_count(l.count).set_at(l.last).set_score(l.score).run(g_db));
-    if (!t.commit())
-        warn("set_launches", g_db.error());
+        if (w.ok() && !l.path.empty() && l.count > 0)
+            w.step(qry::Launches::PutLaunch().set_path(l.path).set_count(l.count).set_at(l.last).set_score(l.score).run(g_db));
+    w.done();
 }
 
 // The tray lists are read on every tray change (each icon update): kept here
@@ -656,6 +713,7 @@ std::vector<std::string> cached_list(std::optional<std::vector<std::string>>& ca
 
 std::vector<std::string> tray_order()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return cached_list(g_tray_order, "tray_order", qry::TrayOrder::TrayOrderAll());
@@ -663,21 +721,22 @@ std::vector<std::string> tray_order()
 
 void set_tray_order(const std::vector<std::string>& keys)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write("tray_order"))
         return;
     g_tray_order.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_tray_order", qry::TrayOrder::ClearTrayOrder().run(g_db)))
-        return;
+    Write w("set_tray_order");
+    w.step(qry::TrayOrder::ClearTrayOrder().run(g_db));
     int pos = 0;
     for (const auto& k : keys)
-        said_if_not("set_tray_order", qry::TrayOrder::AddTrayOrder().set_pos(pos++).set_key(k).run(g_db));
-    if (!t.commit())
-        warn("set_tray_order", g_db.error());
+        if (!w.ok() || !w.step(qry::TrayOrder::AddTrayOrder().set_pos(pos++).set_key(k).run(g_db)))
+            break;
+    w.done();
 }
 
 std::vector<std::string> task_order()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return cached_list(g_task_order, "task_order", qry::TaskOrder::TaskOrderAll());
@@ -685,21 +744,22 @@ std::vector<std::string> task_order()
 
 void set_task_order(const std::vector<std::string>& keys)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write("task_order"))
         return;
     g_task_order.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_task_order", qry::TaskOrder::ClearTaskOrder().run(g_db)))
-        return;
+    Write w("set_task_order");
+    w.step(qry::TaskOrder::ClearTaskOrder().run(g_db));
     int pos = 0;
     for (const auto& k : keys)
-        said_if_not("set_task_order", qry::TaskOrder::AddTaskOrder().set_pos(pos++).set_key(k).run(g_db));
-    if (!t.commit())
-        warn("set_task_order", g_db.error());
+        if (!w.ok() || !w.step(qry::TaskOrder::AddTaskOrder().set_pos(pos++).set_key(k).run(g_db)))
+            break;
+    w.done();
 }
 
 std::vector<std::string> tray_hidden()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return cached_list(g_tray_hidden, "tray_hidden", qry::TrayHidden::TrayHiddenAll());
@@ -707,20 +767,21 @@ std::vector<std::string> tray_hidden()
 
 void set_tray_hidden(const std::vector<std::string>& keys)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write("tray_hidden"))
         return;
     g_tray_hidden.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_tray_hidden", qry::TrayHidden::ClearTrayHidden().run(g_db)))
-        return;
+    Write w("set_tray_hidden");
+    w.step(qry::TrayHidden::ClearTrayHidden().run(g_db));
     for (const auto& k : keys)
-        said_if_not("set_tray_hidden", qry::TrayHidden::AddTrayHidden().set_key(k).run(g_db));
-    if (!t.commit())
-        warn("set_tray_hidden", g_db.error());
+        if (!w.ok() || !w.step(qry::TrayHidden::AddTrayHidden().set_key(k).run(g_db)))
+            break;
+    w.done();
 }
 
 std::vector<std::string> tray_removed()
 {
+    WZ_FRAME_THREAD();
     if (!is_open())
         return {};
     return cached_list(g_tray_removed, "tray_removed", qry::TrayRemoved::TrayRemovedAll());
@@ -728,16 +789,34 @@ std::vector<std::string> tray_removed()
 
 void set_tray_removed(const std::vector<std::string>& keys)
 {
+    WZ_FRAME_THREAD();
     if (!is_open() || !may_write("tray_removed"))
         return;
     g_tray_removed.reset();
-    dil::sql::Transaction t(g_db);
-    if (!cleared(t, "set_tray_removed", qry::TrayRemoved::ClearTrayRemoved().run(g_db)))
-        return;
+    Write w("set_tray_removed");
+    w.step(qry::TrayRemoved::ClearTrayRemoved().run(g_db));
     for (const auto& k : keys)
-        said_if_not("set_tray_removed", qry::TrayRemoved::AddTrayRemoved().set_key(k).run(g_db));
-    if (!t.commit())
-        warn("set_tray_removed", g_db.error());
+        if (!w.ok() || !w.step(qry::TrayRemoved::AddTrayRemoved().set_key(k).run(g_db)))
+            break;
+    w.done();
+}
+
+void close()
+{
+    g_db.close();
+    // Everything kept read of it: the next database opened is read afresh.
+    g_pins.clear();
+    g_pin_monitors.clear();
+    g_open_in.reset();
+    g_place.reset();
+    g_pin_names.reset();
+    g_tray_order.reset();
+    g_tray_hidden.reset();
+    g_tray_removed.reset();
+    g_task_order.reset();
+    g_unread.clear();
+    g_read_failures  = 0;
+    g_write_failures = 0;
 }
 
 } // namespace store

@@ -415,7 +415,7 @@ static INT_PTR WINAPI Hooked_NtUserSetWindowRgnEx(HWND hwnd, HRGN rgn, void* a3,
 // Quick Settings, in its own process), Explorer is answered the user's own
 // value: its taskbars stay put. Moved, they fought winzee's bars over the
 // edge -- ~160 ABM_QUERYPOS/ABM_SETPOS a second for ~55 s, every screen
-// flickering (hang-watch). taskbar.dll reads the value with
+// flickering. taskbar.dll reads the value with
 // RegGetValueW, so that is where it is answered.
 using RegGetValueW_t = decltype(&RegGetValueW);
 static RegGetValueW_t     Original_RegGetValueW = nullptr;
@@ -477,7 +477,7 @@ void SetTaskbarLocationAnswer(DWORD saved)
 // "A toolbar is already hidden on this side of your screen" (IDS 705 in both
 // taskbar.dll.mui and explorer.exe.mui, shown by ShellMessageBoxW, which both
 // import). After it the primary bar was off auto-hide (ABM_GETSTATE 0) while a
-// secondary bar held DISPLAY2's bottom (tools/autohide-probe.py).
+// secondary bar held DISPLAY2's bottom.
 // The bars it speaks of are the ones winzee hides, so while it hides them the
 // message is dropped -- that one alone, from those two modules; with the bars
 // shown Explorer says it as before. The auto-hide it lost is asked for again
@@ -525,7 +525,7 @@ static int __cdecl Hooked_ShellMessageBoxW(HINSTANCE inst, HWND owner, LPCWSTR t
 // cost the primary bar its auto-hide -- its bars collide over an edge as the
 // monitors come back (above) -- and Explorer then reserves the strip again,
 // silently: maximized and snapped windows stopped short of an empty strip
-// until winzee was restarted (tools/workarea_after_wake.md).
+// until winzee was restarted.
 //
 // Explorer takes a taskbar's strip out of an area in four places, each with
 // SubtractRect, and they are every SubtractRect call explorer.exe makes
@@ -632,34 +632,97 @@ static bool QueueApiHook(const wchar_t* module, const char* name, Detour detour,
            MH_QueueEnableHook(target) == MH_OK;
 }
 
+// ---- What the hooks lean on, said
+//
+// Four of the hooks assume how one build of Windows is made: an undocumented
+// function's arguments (NtUserSetWindowRgnEx), a variadic one forwarded
+// (ShellMessageBoxW), a string's number in Explorer's resources (705), which
+// of Explorer's calls to SubtractRect are the taskbar's. A hook that cannot be
+// made is passed over; one whose target changed shape under it is not seen at
+// all. So each start says, in shell.log, the build of Windows it runs on and
+// the build these were last checked on, and each of the four can be switched
+// off by a bit of HKCU\Software\Winzee\HooksOff (ipc.h) -- the way out when
+// a Windows update breaks one, short of uninstalling.
+constexpr DWORD kCheckedBuild = 26300;   // the build of Windows these hooks were last checked on
+
+static wchar_t g_hooksNote[200] = L"";
+
+// Windows' build number and its update revision (UBR), as winver shows them.
+static void WindowsBuild(DWORD& build, DWORD& revision)
+{
+    build = revision = 0;
+    using RtlGetVersion_t = LONG(WINAPI*)(OSVERSIONINFOW*);
+    if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll"))
+        if (auto get = reinterpret_cast<RtlGetVersion_t>(GetProcAddress(ntdll, "RtlGetVersion"))) {
+            OSVERSIONINFOW v{ sizeof v };
+            if (get(&v) == 0)
+                build = v.dwBuildNumber;
+        }
+    DWORD size = sizeof revision;
+    // (Read before the RegGetValueW hook is in.)
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"UBR", RRF_RT_REG_DWORD,
+                 nullptr, &revision, &size);
+}
+
+const wchar_t* HooksNote()
+{
+    return g_hooksNote;
+}
+
 HRESULT InstallHooks()
 {
     MH_STATUS status = MH_Initialize();
     if (status != MH_OK && status != MH_ERROR_ALREADY_INITIALIZED)
         return E_FAIL;
 
+    DWORD build = 0, revision = 0;
+    WindowsBuild(build, revision);
+    const DWORD off = wz::ReadRegDword(wz::kRegHooksOff, 0);
+    // Each hook's state for the note: '+' on, '-' switched off, '!' not made.
+    wchar_t state[5] = L"----";
+    auto hook = [&](int at, DWORD bit, bool made) { state[at] = (off & bit) ? L'-' : made ? L'+' : L'!'; };
+
     // Saved from before (winzee or Explorer ended without putting it back):
     // this Explorer is answered the user's own from its first read.
     g_locationAnswer.store(wz::SavedTaskbarLocation());
-    if (!QueueApiHook(L"kernelbase.dll", "RegGetValueW", &Hooked_RegGetValueW, &Original_RegGetValueW))
+    const bool reg = !(off & wz::kHookOffRegGetValue) &&
+                     QueueApiHook(L"kernelbase.dll", "RegGetValueW", &Hooked_RegGetValueW, &Original_RegGetValueW);
+    hook(0, wz::kHookOffRegGetValue, reg);
+    if (!reg)
         OutputDebugStringW(L"[winzee] hooks: no RegGetValueW hook: Quick Settings stays where Windows puts it\n");
     // Each by itself: with one of the two, the calls that go through it are
     // still mirrored.
-    const bool rgn   = QueueApiHook(L"win32u.dll", "NtUserSetWindowRgn", &Hooked_NtUserSetWindowRgn,
-                                    &Original_NtUserSetWindowRgn);
-    const bool rgnEx = QueueApiHook(L"win32u.dll", "NtUserSetWindowRgnEx", &Hooked_NtUserSetWindowRgnEx,
-                                    &Original_NtUserSetWindowRgnEx);
+    const bool rgnOn = !(off & wz::kHookOffWindowRegion);
+    const bool rgn   = rgnOn && QueueApiHook(L"win32u.dll", "NtUserSetWindowRgn", &Hooked_NtUserSetWindowRgn,
+                                             &Original_NtUserSetWindowRgn);
+    const bool rgnEx = rgnOn && QueueApiHook(L"win32u.dll", "NtUserSetWindowRgnEx", &Hooked_NtUserSetWindowRgnEx,
+                                             &Original_NtUserSetWindowRgnEx);
+    hook(1, wz::kHookOffWindowRegion, rgn && rgnEx);
     if (!rgn || !rgnEx)
         OutputDebugStringW(rgn || rgnEx
                                ? L"[winzee] hooks: one of the two region hooks is missing: the Notification Center "
                                  L"may stay at the bottom\n"
                                : L"[winzee] hooks: no region hooks: the Notification Center stays at the bottom\n");
-    if (!QueueApiHook(L"shlwapi.dll", "ShellMessageBoxW", &Hooked_ShellMessageBoxW, &Original_ShellMessageBoxW))
+    const bool box = !(off & wz::kHookOffMessageBox) &&
+                     QueueApiHook(L"shlwapi.dll", "ShellMessageBoxW", &Hooked_ShellMessageBoxW, &Original_ShellMessageBoxW);
+    hook(2, wz::kHookOffMessageBox, box);
+    if (!box)
         OutputDebugStringW(L"[winzee] hooks: no ShellMessageBoxW hook: Explorer's auto-hide collision message "
                            L"may show after a resume\n");
-    if (!QueueApiHook(L"user32.dll", "SubtractRect", &Hooked_SubtractRect, &Original_SubtractRect))
+    const bool sub = !(off & wz::kHookOffSubtractRect) &&
+                     QueueApiHook(L"user32.dll", "SubtractRect", &Hooked_SubtractRect, &Original_SubtractRect);
+    hook(3, wz::kHookOffSubtractRect, sub);
+    if (!sub)
         OutputDebugStringW(L"[winzee] hooks: no SubtractRect hook: a taskbar that loses its auto-hide reserves its "
                            L"strip again\n");
+
+    // Cut to fit, never past the buffer: swprintf_s on a text too long ends
+    // the process -- Explorer -- by its invalid-parameter handler.
+    _snwprintf_s(g_hooksNote, _countof(g_hooksNote), _TRUNCATE,
+                 L"hooks: Windows build %lu.%lu (checked on %lu%s): RegGetValue %c, region %c, message box %c, "
+                 L"SubtractRect %c (+ on, - HooksOff 0x%lX, ! not made)",
+                 build, revision, kCheckedBuild, build > kCheckedBuild ? L", this one is newer" : L"", state[0], state[1],
+                 state[2], state[3], off);
 
     // The one winzee cannot do without: Explorer's taskbars are taken as they
     // are made. Without it nothing is switched on at all.

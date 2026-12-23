@@ -1,6 +1,6 @@
 // AppsMenu's controller: what ui/api_apps.dil's functions do (`global AppsMenu
 // controller`; the interface, ui::AppsMenuController, is dilc's). Made from the
-// native bodies the .dil had (tools/make_controllers.py).
+// native bodies the .dil had.
 #include "src/api.h"
 
 #include "api_apps.dil.h"

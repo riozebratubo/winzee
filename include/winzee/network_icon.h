@@ -5,12 +5,12 @@
 //
 // Read inside Explorer, not in winzee_shell: in a process of its own the class
 // said Ethernet (U+E839, no background) while the machine was on Wi-Fi with
-// VMware and VirtualBox's virtual Ethernet adapters up (tools/netprobe);
+// VMware and VirtualBox's virtual Ethernet adapters up;
 // inside Explorer, beside Windows' own taskbar's live state, it says Wi-Fi.
 //
 // The class is undocumented. Its shape, from Microsoft's public symbols for
 // windowsudk.shellcommon.dll (cdb: the interfaces' vtables, in order) and
-// checked at runtime (tools/netprobe):
+// checked at runtime:
 //   INetworkIconStatics {F3785C6D-CB18-598D-AA7C-D6B50109A683}, after
 //   IInspectable's six slots: 6 GetPrimaryIconInfo(out INetworkIconInfo),
 //   7 add_PrimaryIconInfoChanged(handler, out token), 8 remove_...(token).

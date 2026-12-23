@@ -390,13 +390,13 @@ bool layout_worth_watching()
 }
 
 // Once a second: has the layout of the window in front changed? Windows
-// tells nobody outside the app itself: tried live
-// (tools\flash-and-language-test.ps1), a shell hook window got no
+// tells nobody outside the app itself: tried live,
+// a shell hook window got no
 // HSHELL_LANGUAGE when the window in front switched layouts, and
 // WM_INPUTLANGCHANGE goes to that app's own windows only. So it is looked
 // at -- three calls, no drawing -- and the bars are told only when it is
-// another one (nudge). Probed again (tools\layout-event-probe.py:
-// a window's layout switched by WM_INPUTLANGCHANGEREQUEST, every WinEvent of
+// another one (nudge). Probed again (a window's
+// layout switched by WM_INPUTLANGCHANGEREQUEST, every WinEvent of
 // every process and the shell hook logged): no WinEvent and no shell hook
 // message says so; only TSF's helper windows being made, at a thread's first
 // switch, and nothing at the next. A fallback by polling, plainly; with the bars' clock

@@ -55,7 +55,7 @@ PinMenu : BarMenu {
     JumpHeading { jumps: pm.jumps }
     Instantiator {
         model: pm.jumps.rows.length
-        delegate: JumpItem { row: pm.jumps.rows[index]; screenName: pm.screenName }
+        delegate: JumpItem { jump: pm.jumps.rows[index]; screenName: pm.screenName }
     }
     MenuSeparator { visible: pm.jumps.rows.length > 0 }
 

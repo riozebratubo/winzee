@@ -438,5 +438,16 @@ inline constexpr wchar_t kRegStartFromDesktop[] = L"StartFromDesktop";
 // (EVENT_OBJECT_UNCLOAKED). 0: hidden (ShowWindow), every later show refused,
 // a slow watchdog behind that. Read once, when winzee.dll loads.
 inline constexpr wchar_t kRegCloakTaskbar[] = L"CloakTaskbar";
+// DWORD, bits (kHookOff*). winzee.dll's hooks that lean on how one build of
+// Windows is made, each switched off by its bit: for a Windows update that
+// changed what a hook assumes, without uninstalling Winzee. 0 (the default):
+// all on. The hook on CreateWindowExW has no bit: winzee does not run
+// without it. Read once, when winzee.dll loads; what is on, off or missing is
+// said in shell.log at each start of the shell.
+inline constexpr wchar_t kRegHooksOff[] = L"HooksOff";
+inline constexpr DWORD   kHookOffRegGetValue  = 0x1;   // TaskbarLocation answered the user's own to Explorer
+inline constexpr DWORD   kHookOffWindowRegion = 0x2;   // the Notification Center mirrored under a top bar
+inline constexpr DWORD   kHookOffMessageBox   = 0x4;   // Explorer's auto-hide collision message dropped
+inline constexpr DWORD   kHookOffSubtractRect = 0x8;   // Explorer's hidden taskbar takes no room
 
 } // namespace wz

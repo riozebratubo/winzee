@@ -15,11 +15,22 @@ namespace store {
 // Opens (making the folder and the file when missing) and migrates. False
 // when it could not: the shell then runs on the defaults, saving nothing.
 bool open();
+// The same for a database at `path` (":memory:" for one of its own): what
+// open() does once it knows where winzee.db is, and what the tests open
+// (tests/store_test.cpp) -- never the user's own file.
+bool open_at(const std::string& path);
+// Closed, and everything kept read of it forgotten; the failure counts start
+// over. The shell never closes it (it goes with the process): for the tests.
+void close();
 
 bool                is_open();
 // How many reads of the lists below have failed so far (each answered as an
 // empty list): the same before and after reading them, what was read is whole.
 unsigned            read_failures();
+// How many writes below have failed so far. A list is written whole or not at
+// all (one that fails is rolled back and stays as it was): the same before and
+// after a run of writes, every one of them is in winzee.db.
+unsigned            write_failures();
 dil::sql::Database& db();
 
 // The folder winzee.db is in, UTF-8.
@@ -123,6 +134,11 @@ void              set_picks(const std::vector<Pick>& all);
 // UTF-16 <-> UTF-8, for what Windows hands over.
 std::string  narrow(const std::wstring& w);
 std::wstring widen(const std::string& s);
+// Whether two paths (UTF-8) are the same without regard to case, as Windows'
+// file names are: every letter, not ASCII's alone ("C:\Área\App.lnk" is
+// "c:\área\app.lnk"). Use this, not _stricmp, which goes byte by byte and
+// folds A-Z only.
+bool same_path(const std::string& a, const std::string& b);
 
 } // namespace store
 } // namespace wz

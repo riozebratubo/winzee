@@ -4,6 +4,11 @@
 // text, a colour (its text "#RRGGBB").
 enum SettingKind { OnOff = 1, Number = 2, Choice = 3, TextEntry = 4, ColourEntry = 5 }
 
+// What the settings window shows for a category (SettingsUi.pageOf): its
+// list of settings -- with the tray's icons above them on the tray's -- or a
+// page of its own. The window asks this, not the category's name.
+enum SettingsPage { List, TrayList, Backup, Reset, About }
+
 // A row of the settings window.
 struct SettingRow
 {
@@ -21,6 +26,7 @@ struct SettingRow
     tenths: bool           // a number kept in tenths: 165 shows as 16.5
     themeAtMin: bool       // the number's lowest value is "the theme's own", shown as "Default"
     live: bool             // false: winzee keeps it but does not use it yet
+    changed: bool          // not at its default: its row offers to put it back
 }
 
 global SettingsUi controller
@@ -31,6 +37,9 @@ global SettingsUi controller
     // The window shown: put back where it was last left.
     function windowShown()
     function categories() -> list<string> reads()
+    // The category the window opens on, and what a category shows.
+    function firstCategory() -> string reads()
+    function pageOf(category: string) -> SettingsPage reads()
     function showCategory(name: string)
     function search(text: string)
     function setBool(key: string, v: bool)
@@ -38,6 +47,8 @@ global SettingsUi controller
     function setText(key: string, v: string)
     function setColor(key: string, colour: color)
     function resetAll()
+    // One setting back to its default (its row's reset button).
+    function reset(key: string)
     // A number kept in tenths shown ("16.5"), and typed text read back.
     function tenthsText(v: int) -> string reads()
     function parseTenths(text: string) -> int reads()

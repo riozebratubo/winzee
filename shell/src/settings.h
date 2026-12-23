@@ -41,6 +41,8 @@ void set_color(const char* key, uint32_t rgb);
 void set_text(const char* key, const std::string& v);
 void reset(const char* key);
 void reset_all();
+// Whether the setting holds its default (never changed, or reset).
+bool is_default(const char* key);
 
 // The theme's colours as the Look global has them (globals.dil), for what
 // C++ draws itself: the window previews (thumbs.cpp). 0xRRGGBB each.
@@ -63,14 +65,19 @@ void on_change(std::function<void(const std::string& key)> fn);
 // written once it has been still a moment): as the shell ends.
 void flush();
 
+// The settings read again from winzee.db, over whatever is in use: values set
+// but not written are dropped, not owed. For a batch that is not kept (a
+// backup's import that failed): what runs is then what is stored, and nothing
+// of the batch is written later.
+void reload();
+
 // Many settings set together (a backup read in, the winzoo import): while one
 // is alive, values are written in one transaction of winzee.db's and set on
 // Cfg, and what follows from a change -- the theme, every on_change listener
 // -- waits; once the last one ends, it is committed and on_change("") runs
-// once. Each setting was its own commit and its own refresh of every bar
-// before (about 150 of each for a backup). Nests. Anything else
-// written to winzee.db meanwhile (pins, the tray's lists) joins the
-// transaction.
+// once: one commit and one refresh of the bars for a backup's 150 settings.
+// Nests. Anything else written to winzee.db meanwhile (pins, the tray's
+// lists) joins the transaction.
 class Batch
 {
 public:
@@ -82,6 +89,12 @@ public:
     // take it (the outermost one commits): its pins and lists are as they
     // were, and the settings -- in use already -- are written later.
     bool finish();
+    // Gives it up instead: nothing of it is kept. The outermost one rolls its
+    // transaction back -- the settings, and whatever else was written to
+    // winzee.db under it -- and the settings in use are read again from
+    // winzee.db (reload), so what runs is what is stored. An inner one only
+    // ends; the outer decides.
+    void abandon();
 
 private:
     bool done_ = false;

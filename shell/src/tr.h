@@ -5,7 +5,8 @@
 //
 // dilc --extract-strings reads only the .dil files. These are marked for
 // xgettext instead, whose .pot merges into the same .po:
-//   xgettext -C --from-code=UTF-8 -k -ktr -ktr_args -kWZ_TR_NOOP -o cpp.pot shell/src/*.cpp
+//   xgettext -C --from-code=UTF-8 -k -ktr -ktr_args -kWZ_TR_NOOP -o cpp.pot shell/src/*.cpp shell/src/*/*.inl
+// (the .inl files are the parts of pins.cpp, tasks.cpp and apps.cpp).
 //   msgcat ui.pot cpp.pot -o winzee.pot
 #pragma once
 

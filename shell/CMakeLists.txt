@@ -82,6 +82,8 @@ dil_app(
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/barmenu.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/jumpitems.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/powermenu.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/calendarmenu.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/barmainmenu.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/pinmenu.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/traybutton.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/appsmenu.dil

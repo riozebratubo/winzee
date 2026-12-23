@@ -637,6 +637,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         g_welcomeOwed = false;
         g_resends     = 0;   // it answers: what is owed next starts over
+        // The hooks' state, in each shell's log (hooks.h HooksNote).
+        if (const wchar_t* hooks = HooksNote(); hooks[0]) {
+            wz::IpcDllNote note;
+            wcsncpy_s(note.text, hooks, _TRUNCATE);
+            Send(wz::IpcKind::DllNote, &note, sizeof note);
+        }
         // The snapshot, without what windows that died while no shell was
         // there to say so left behind (with a shell, it says: WindowGone).
         tray::DropDead();

@@ -61,8 +61,8 @@ public:
     // window over its own (class "Ghost", dwm.exe's, "<title> (Not
     // Responding)"), and the shell hook says so: HSHELL_WINDOWREPLACING
     // naming the ghost, then HSHELL_WINDOWREPLACED naming the window; the
-    // other way round as the app answers again and the ghost goes
-    // (tools\hung-window-probe.ps1). The window keeps its button,
+    // other way round as the app answers again and the ghost goes.
+    // The window keeps its button,
     // as on Windows' own taskbar -- the ghost had one of its own, generic icon
     // and all, beside it -- and what the button does goes to the ghost: posted
     // to the hung window, a minimize waited in its queue until it answered,
