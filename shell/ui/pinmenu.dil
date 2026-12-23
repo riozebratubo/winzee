@@ -53,7 +53,7 @@ PinMenu : BarMenu {
     }
 
     JumpHeading { jumps: pm.jumps }
-    Instantiator {
+    Repeater {
         model: pm.jumps.rows.length
         delegate: JumpItem { jump: pm.jumps.rows[index]; screenName: pm.screenName }
     }
@@ -80,7 +80,7 @@ PinMenu : BarMenu {
     }
     // An app into one of the bar's groups (winzoo's drag onto a folder).
     MenuSeparator { visible: pm.groups.length > 0 }
-    Instantiator {
+    Repeater {
         model: pm.groups.length
         delegate: MenuItem {
             text: dTr("Move to group: ") + (index < pm.groups.length ? pm.groups[index] : "")

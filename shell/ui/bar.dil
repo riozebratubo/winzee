@@ -1129,7 +1129,7 @@ BarWindow : AppBarWindow {
 
             BarMenu {
                 id: pinMoreMenu
-                Instantiator {
+                Repeater {
                     model: bar.pinOverflow
                     delegate: MenuItem {
                         id: morePin
@@ -1587,7 +1587,7 @@ BarWindow : AppBarWindow {
             }
             BarMenu {
                 id: taskMoreMenu
-                Instantiator {
+                Repeater {
                     model: bar.taskOverflow
                     delegate: MenuItem {
                         id: moreItem
@@ -2064,7 +2064,7 @@ BarWindow : AppBarWindow {
             }
             BarMenu {
                 id: langMenu
-                Instantiator {
+                Repeater {
                     model: bar.langList.length
                     delegate: MenuItem {
                         text: bar.langList[index]

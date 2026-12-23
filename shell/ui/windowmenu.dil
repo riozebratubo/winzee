@@ -55,7 +55,7 @@ WindowMenu : Item {
     BarMenu {
         id: menu
         JumpHeading { jumps: wm.jumps }
-        Instantiator {
+        Repeater {
             model: wm.jumps.rows.length
             delegate: JumpItem { jump: wm.jumps.rows[index]; screenName: wm.screen }
         }

@@ -9,7 +9,6 @@
 // this bar has none.
 
 import "globals.dil"
-import "powermenu.dil"
 import "api_apps.dil"
 import "api_host.dil"
 import "api_pins.dil"
@@ -38,9 +37,18 @@ BarMainMenu : Menu {
         text: dTr("Task Manager")
         onTriggered: { AppsMenu.action(AppsAction.TaskManager) }
     }
-    PowerMenu {
+    // A submenu: written `Menu`, its items here, not a PowerMenu
+    // (powermenu.dil, the same items): DIL makes a submenu's row only for an
+    // element written as `Menu`, and "Power" was not in the menu at all.
+    Menu {
         title: dTr("Power")
-        updatesPending: mainMenu.updatesPending
+        MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
+        MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
+        MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
+        MenuItem { visible: mainMenu.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
+        MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
+        MenuItem { visible: mainMenu.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
+        MenuItem { text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
     }
     MenuSeparator {}
     MenuItem {

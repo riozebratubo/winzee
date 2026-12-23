@@ -9,6 +9,14 @@
 //     }
 //     ...
 //     langMenu.openOut()
+//
+// Two things DIL does for an element written as `Menu` itself, and not for a
+// component based on it (it goes by the name written):
+//   - rows made from a model are a Repeater here, never an Instantiator: that
+//     one becomes a Repeater inside a `Menu` only, and elsewhere its copies
+//     are nobody's children -- the menu shows none of them;
+//   - a submenu (a menu with a `title` inside another) is written `Menu`: a
+//     PowerMenu there made no row (barmainmenu.dil).
 
 import "globals.dil"
 

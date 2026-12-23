@@ -1,6 +1,6 @@
-// The power choices (src/apps.cpp action()): the bar menu's "Power", the apps
-// menu's sidebar button and the classic layout's arrow beside Shut down each
-// wrote the same seven items out.
+// The power choices (src/apps.cpp action()): the apps menu's sidebar button
+// and the classic layout's arrow beside Shut down. The bar menu's "Power" has
+// the same items written out (barmainmenu.dil says why): change both.
 //
 // `updatesPending`: updates of Windows wait for a restart, as whoever opens
 // the menu read them just before (AppsMenu.updatesPending) -- "Update and

@@ -32,7 +32,7 @@ GroupAppMenu : Menu {
     }
 
     JumpHeading { jumps: appMenu.jumps }
-    Instantiator {
+    Repeater {
         model: appMenu.jumps.rows.length
         delegate: JumpItem { jump: appMenu.jumps.rows[index]; screenName: appMenu.screenName }
     }
@@ -385,7 +385,7 @@ GroupMenu : BarMenu {
         ? gm.gridCols * gm.pinSize + (gm.gridCols - 1) * Cfg.pinnedSpacing.value + gm.leftPadding + gm.rightPadding
         : Theme.menuWidth
 
-    Instantiator {
+    Repeater {
         // Its names shown: a row each, with the app's own menu on a right
         // click (GroupAppRow: beside the row, this popup staying up).
         model: gm.iconsOnly ? 0 : gm.paths.length
