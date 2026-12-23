@@ -903,6 +903,10 @@ void WindowTracker::on_shell_message(WPARAM code, HWND hwnd)
         {
             windows_[(size_t)i].flashing = true;
             flash                        = true;
+            // Said: a button in the attention colour is otherwise the only
+            // trace of it, and what flashed (and when) cannot be read back.
+            dil::log_info("winzee", "tracker: %p asks for attention (%ls): its button flashes", (void*)hwnd,
+                          windows_[(size_t)i].exe.c_str());
         }
         // A new button: every bar's rows. Only its flashing: its row.
         if (added)
