@@ -1,5 +1,6 @@
 // See sysicons.h.
 #include "src/sysicons.h"
+#include "src/work.h"
 #include "src/tr.h"
 
 #include "api_clock.dil.h"
@@ -450,7 +451,7 @@ void read_security()
         return;
     }
     g_security_asking = true;
-    std::thread([] {
+    work::run("sysicons: security state", [] {
         Security        s;
         const WscHealth health =
             wsc_dll() ? reinterpret_cast<WscHealth>(::GetProcAddress(wsc_dll(), "WscGetSecurityProviderHealth")) : nullptr;
@@ -495,7 +496,7 @@ void read_security()
                 read_security();
             }
         });
-    }).detach();
+    });
 }
 
 // On a thread of Windows' pool, each time the Security Center's word changes.
@@ -557,7 +558,7 @@ void read_updates()
 void start_updates()
 {
     read_updates();
-    std::thread([] {
+    work::run("sysicons: watch for updates", [] {
         HKEY   keys[2]   = { nullptr, nullptr };
         HANDLE events[2] = { ::CreateEventW(nullptr, FALSE, FALSE, nullptr), ::CreateEventW(nullptr, FALSE, FALSE, nullptr) };
         bool   armed[2]  = { false, false };
@@ -610,7 +611,7 @@ void start_updates()
             }
             armed[which[r - WAIT_OBJECT_0]] = false;
         }
-    }).detach();
+    }, work::Lasting);
 }
 
 // A page of Windows' own opened, off the frame thread (shell_open.h).

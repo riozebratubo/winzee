@@ -14,6 +14,9 @@ native {
 }
 
 import "globals.dil"
+import "barmenu.dil"
+import "pinmenu.dil"
+import "powermenu.dil"
 import "api_clock.dil"
 import "api_jumps.dil"
 import "api_tasks.dil"
@@ -59,6 +62,11 @@ BarWindow : AppBarWindow {
     // passes step aside (pinShift), and it takes the place it is let go at
     // (dragTo). (It was a dimmed pin and a marker line; the user's choice.)
     property real pinSize: Cfg.thickness.value - 4
+    // The bar's own glyphs (the apps button, "more", the chevron, a group
+    // with no cover) with the bar's thickness: drawn for a bar 40 thick, they
+    // kept that size on one of 28 or of 120 -- crowded on the first, lost on
+    // the second. Their sizes below are the ones at 40.
+    readonly property real glyphScale: Math.max(0.8, Math.min(2.0, Cfg.thickness.value / 40.0))
     property real pinStep: bar.pinSize + Cfg.pinnedSpacing.value   // a pin and the gap after it
     property int  dragFrom: -1
     property int  dragTo: -1
@@ -212,7 +220,7 @@ BarWindow : AppBarWindow {
     function openOverflowByKey() {
         if (bar.overflow.count == 0) { return }
         bar.overKeyAt = 0
-        if (bar.vertical) { overflowMenu.popup(0, 0) } else { overflowMenu.open() }
+        overflowMenu.openOut()
         // The grid takes the keys once the menu is up. A Menu takes them for
         // itself as it opens, inside open() (DIL's menu.dil dil_afterOpen):
         // done by the time open() is back, so the grid asks right after it --
@@ -750,7 +758,7 @@ BarWindow : AppBarWindow {
     // Winzee's own calendar (useOwnCalendar), out from the clock: from a
     // click on it, or Win+N (src/clock.cpp asks the bar of the monitor in front).
     function openCalendar() {
-        if (bar.vertical) { calendarMenu.popup(0, 0) } else { calendarMenu.open() }
+        calendarMenu.openOut()
     }
     Connections {
         target: Clock
@@ -805,7 +813,7 @@ BarWindow : AppBarWindow {
                 anchors.centerIn: parent
                 text: ""            // Segoe Fluent Icons: ViewAll (winzoo's 3x3 grid)
                 font.family: "SegoeIcons"
-                font.pixelSize: 18
+                font.pixelSize: Math.round(18 * bar.glyphScale)
                 color: Look.text
             }
 
@@ -813,6 +821,10 @@ BarWindow : AppBarWindow {
                 id: startArea
                 anchors.fill: parent
                 hoverEnabled: true
+                // Named, as every other button of the bar: it was a glyph alone.
+                ToolTip.text: dTr("Apps")
+                ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && !AppsMenu.open
+                ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: { AppsMenu.toggle(bar.screenName) }
             }
         }
@@ -887,7 +899,7 @@ BarWindow : AppBarWindow {
                             anchors.centerIn: parent
                             text: ""
                             font.family: "SegoeIcons"
-                            font.pixelSize: 16
+                            font.pixelSize: Math.round(16 * bar.glyphScale)
                             color: Look.text
                         }
                     }
@@ -899,48 +911,28 @@ BarWindow : AppBarWindow {
                     // it: a drag in a group's popup names the group by both
                     // (the popup stays up over several drags, each changing it).
                     property string pinToken: model.token
-                    // The pin as it is now (a drag in its group's popup)...
-                    function refNow() -> PinRef {
-                        return PinRef { screen: bar.screenName, at: pin.pinIndex, token: pin.pinToken }
-                    }
-                    // ...and as its menus opened: their picks name it so, and
-                    // src/pins.cpp finds it again if the list changed while a
-                    // menu was up (another bar's edit) -- the place alone hit
-                    // whatever had come there.
+                    // ...and as its group's popup opened: its picks name it
+                    // so, and src/pins.cpp finds it again if the list changed
+                    // while the popup was up (another bar's edit) -- the
+                    // place alone hit whatever had come there. (Its own menu
+                    // keeps the same for itself: pinmenu.dil.)
                     property PinRef menuRef: PinRef { at: -1 }
-                    // ...and the app's path then: Open and Options read
-                    // model.path as they were picked, which was whatever pin
-                    // had come to this row meanwhile.
-                    property string menuPath: ""
                     function noteMenu() {
                         pin.menuRef = PinRef { screen: bar.screenName, at: model.at, token: model.token }
-                        pin.menuPath = model.group ? "" : model.path
                     }
                     property real pressX: 0
                     property bool leftPress: false   // only the left button drags
-                    // The app's jump list, as the menu last opened read it.
-                    property JumpList jumps: JumpList {}
-                    // The bar's groups, as the menu last opened read them (Move to group).
-                    property list<string> groups: []
-                    // The Recycle Bin's pin: whether the bin held anything as its
-                    // menu last opened (its "Empty Recycle Bin").
-                    property bool binFull: false
-                    // Its menu (a right click, Win+Alt+digit), with the jump list read now.
+                    // Its menu (a right click, Win+Alt+digit): read now, and
+                    // opened from the pin (pinmenu.dil).
                     function openPinMenu() {
                         pin.noteMenu()
-                        pin.binFull = Pins.recycleBinFull()
-                        // A pinned app's jump list, read now (Winzoo's: from its
-                        // destination files, running or not).
-                        pin.jumps = model.group ? JumpList {} : Jumps.forPath(model.path)
-                        pin.groups = model.group ? [] : Pins.groupNames(bar.screenName)
-                        // Beside a vertical bar, out from a horizontal one.
-                        if (bar.vertical) { pinMenu.popup(0, 0) } else { pinMenu.open() }
+                        pinMenu.show(pin.menuRef, model.group, model.path, model.icon)
                     }
                     function openGroupMenu() {
                         pin.noteMenu()
                         // The group's apps take the apps menu's place (a no-op when shut).
                         AppsMenu.close()
-                        if (bar.vertical) { groupMenu.popup(0, 0) } else { groupMenu.open() }
+                        groupMenu.openOut()
                     }
                     // Asked from the keyboard (src/tasks.cpp win_key).
                     Connections {
@@ -1036,245 +1028,37 @@ BarWindow : AppBarWindow {
                         }
                     }
 
-                    Menu {
+                    PinMenu {
                         id: pinMenu
-                        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
-                        anchorGap: Cfg.menuGap.value
-                        // Beside a vertical bar: kept this far from it (it opens at the bar and the
-                        // work area, which ends at the bar, pushes it clear).
-                        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                        // The room a menu has is the work area, which ends at the bar: no
-                        // margin from that edge, only the gap.
-                        topMargin: 0
-                        bottomMargin: 0
-                        MenuItem {
-                            visible: pin.jumps.rows.length > 0
-                            enabled: false
-                            text: pin.jumps.heading
-                            font.weight: Font.DemiBold
-                        }
-                        Instantiator {
-                            model: pin.jumps.rows.length
-                            delegate: MenuItem {
-                                id: pinJump
-                                // A later section's heading: bold, a line above it
-                                // (it read as one more greyed-out entry).
-                                readonly property bool head: pin.jumps.rows[index].isHeading
-                                text: pin.jumps.rows[index].name
-                                enabled: !pinJump.head
-                                font.weight: pinJump.head ? Font.DemiBold : 0
-                                onTriggered: { Jumps.open(pin.jumps.rows[index], bar.screenName) }
-                                Rectangle {
-                                    visible: pinJump.head
-                                    x: 8
-                                    y: 0
-                                    width: parent.width - 16
-                                    height: 1
-                                    color: Theme.outlineVariant
-                                }
-                            }
-                        }
-                        MenuSeparator { visible: pin.jumps.rows.length > 0 }
-                        MenuItem {
-                            visible: !model.group
-                            text: dTr("Open")
-                            onTriggered: { if (pin.menuPath != "") { Pins.launchPin(pin.menuPath, bar.screenName) } }
-                        }
-                        // The Recycle Bin's pin: emptied, with Windows' own question.
-                        MenuItem {
-                            visible: !model.group && Pins.isRecycleBin(model.path)
-                            enabled: pin.binFull
-                            text: dTr("Empty Recycle Bin")
-                            onTriggered: { Pins.emptyRecycleBin() }
-                        }
-                        // Its Options window (src/pins.cpp ask_options).
-                        MenuItem {
-                            visible: !model.group && !Pins.isRecycleBin(model.path)
-                            text: dTr("Options...")
-                            onTriggered: { if (pin.menuPath != "") { Pins.askOptions(pin.menuPath) } }
-                        }
-                        // An app into one of the bar's groups (winzoo's drag onto a folder).
-                        MenuSeparator { visible: pin.groups.length > 0 }
-                        Instantiator {
-                            model: pin.groups.length
-                            delegate: MenuItem {
-                                text: dTr("Move to group: ") + (index < pin.groups.length ? pin.groups[index] : "")
-                                onTriggered: {
-                                    Pins.moveIntoGroup(pin.menuRef, index, index < pin.groups.length ? pin.groups[index] : "")
-                                }
-                            }
-                        }
-                        // A group's apps are taken out or made its cover from each app's own
-                        // menu in the group's popup (ui/groupapp.dil).
-                        MenuItem {
-                            visible: model.group
-                            text: dTr("Rename group...")
-                            onTriggered: { Pins.renameGroup(pin.menuRef) }
-                        }
-                        // Its Options window (src/pins.cpp ask_group_options): icons only, columns.
-                        MenuItem {
-                            visible: model.group
-                            text: dTr("Options...")
-                            onTriggered: { Pins.groupOptions(pin.menuRef) }
-                        }
-                        // An icon of its own (Windows' Change Icon dialog), or back to none.
-                        MenuItem {
-                            visible: model.group
-                            text: dTr("Change icon...")
-                            onTriggered: { Pins.askGroupIcon(pin.menuRef) }
-                        }
-                        MenuItem {
-                            visible: model.group && model.icon != ""
-                            text: dTr("Default icon")
-                            onTriggered: { Pins.resetGroupIcon(pin.menuRef) }
-                        }
-                        MenuItem {
-                            visible: model.group
-                            text: dTr("Ungroup")
-                            onTriggered: { Pins.ungroup(pin.menuRef) }
-                        }
-                        MenuSeparator {}
-                        MenuItem {
-                            text: model.group ? dTr("Unpin group") : dTr("Unpin from taskbar")
-                            onTriggered: { Pins.unpin(pin.menuRef) }
-                        }
+                        screenName: bar.screenName
                     }
 
-                    // A pinned group: its apps (winzoo's folder popup).
-                    Menu {
+                    // A pinned group: its apps (ui/groupapp.dil GroupMenu),
+                    // named as the popup opened (menuRef) and, for a drag in
+                    // it, as the group is now (its place and token).
+                    GroupMenu {
                         id: groupMenu
-                        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
-                        anchorGap: Cfg.menuGap.value
-                        // Beside a vertical bar: kept this far from it (it opens at the bar and the
-                        // work area, which ends at the bar, pushes it clear).
-                        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                        // The room a menu has is the work area, which ends at the bar: no
-                        // margin from that edge, only the gap.
-                        topMargin: 0
-                        bottomMargin: 0
-                        // Icons only: as wide as its grid (a Menu is at least menuWidth,
-                        // the theme's, which left a 4-column grid in a far wider card).
-                        menuWidth: pin.iconsOnly
-                            ? pin.gridCols * bar.pinSize + (pin.gridCols - 1) * Cfg.pinnedSpacing.value
-                              + groupMenu.leftPadding + groupMenu.rightPadding
-                            : Theme.menuWidth
-                        onClosed: {
-                            pin.groupDragFrom = -1
-                            pin.groupDragTo = -1
-                        }
-                        Instantiator {
-                            // Its names shown (the group's Options): a row each.
-                            model: pin.iconsOnly ? 0 : pin.childPaths.length
-                            // Each app a row of its own, with its own menu on a right click
-                            // (ui/groupapp.dil: beside the row, this popup staying up).
-                            delegate: GroupAppRow {
-                                text: index < pin.childNames.length ? pin.childNames[index] : ""
-                                icon.source: index < pin.childIcons.length ? pin.childIcons[index] : ""
-                                path: index < pin.childPaths.length ? pin.childPaths[index] : ""
-                                screenName: bar.screenName
-                                groupRef: pin.menuRef
-                                childAt: index
-                                // Dragged to reorder the group (groupapp.dil): the
-                                // rows between step aside a row's height.
-                                count: pin.childPaths.length
-                                shift: pin.groupShift(index, height)
-                                onDragMoved: (to) => {
-                                    pin.groupDragFrom = index
-                                    pin.groupDragTo = to
-                                }
-                                onDragCanceled: {
-                                    pin.groupDragFrom = -1
-                                    pin.groupDragTo = -1
-                                }
-                                onDropped: (to) => {
-                                    pin.groupDragFrom = -1
-                                    pin.groupDragTo = -1
-                                    if (to != index) { Pins.moveInGroup(pin.refNow(), ChildRef { at: index, path: pin.childPaths[index] }, to) }
-                                }
-                                onUsed: { groupMenu.close() }
-                            }
-                        }
-                        // Icons only (the group's Options): a grid of tiles the bar's
-                        // pin size, `columns` across, spaced as the bar's pins
-                        // (ui/groupapp.dil GroupAppTile).
-                        Grid {
-                            id: groupGrid
-                            visible: pin.iconsOnly
-                            columns: pin.gridCols
-                            spacing: Cfg.pinnedSpacing.value
-                            Repeater {
-                                model: pin.iconsOnly ? pin.childPaths.length : 0
-                                delegate: GroupAppTile {
-                                    name: index < pin.childNames.length ? pin.childNames[index] : ""
-                                    icon: index < pin.childIcons.length ? pin.childIcons[index] : ""
-                                    path: index < pin.childPaths.length ? pin.childPaths[index] : ""
-                                    screenName: bar.screenName
-                                    groupRef: pin.menuRef
-                                    childAt: index
-                                    count: pin.childPaths.length
-                                    cols: pin.gridCols
-                                    size: bar.pinSize
-                                    place: pin.groupPlace(index)
-                                    onDragMoved: (to) => {
-                                        pin.groupDragFrom = index
-                                        pin.groupDragTo = to
-                                    }
-                                    onDragCanceled: {
-                                        pin.groupDragFrom = -1
-                                        pin.groupDragTo = -1
-                                    }
-                                    onDropped: (to) => {
-                                        pin.groupDragFrom = -1
-                                        pin.groupDragTo = -1
-                                        if (to != index) { Pins.moveInGroup(pin.refNow(), ChildRef { at: index, path: pin.childPaths[index] }, to) }
-                                    }
-                                    onUsed: { groupMenu.close() }
-                                }
-                            }
-                        }
+                        screenName: bar.screenName
+                        groupRef: pin.menuRef
+                        liveAt: pin.pinIndex
+                        liveToken: pin.pinToken
+                        paths: pin.childPaths
+                        names: pin.childNames
+                        icons: pin.childIcons
+                        iconsOnly: pin.iconsOnly
+                        columns: pin.groupColumns
+                        pinSize: bar.pinSize
+                        // A drag changed the group (its token): what its
+                        // apps' own menus name is the group as it is now.
+                        onReordered: { pin.noteMenu() }
                     }
-                    // An app of the group being dragged in its popup, and the
-                    // place it would take; how far the row at `i` steps aside.
-                    property int groupDragFrom: -1
-                    property int groupDragTo: -1
-                    // How far the row at `i` (`rowH` high) steps aside for the
-                    // one dragged. Called from a row of the popup with the row's
-                    // own index and height -- which dilc read as the pin's
-                    // before a fix of its own (arguments checked where the
-                    // call is, the body here).
-                    function groupShift(i: int, rowH: real) -> real {
-                        let from = pin.groupDragFrom, to = pin.groupDragTo
-                        if (from < 0 || to < 0 || i == from) { return 0 }
-                        if (to > from && i > from && i <= to) { return -rowH }
-                        if (to < from && i >= to && i < from) { return rowH }
-                        return 0
-                    }
-                    // Where the tile at `i` is drawn while another is dragged in the
-                    // grid: its own place, or one along for the one dragged.
-                    function groupPlace(i: int) -> int {
-                        let from = pin.groupDragFrom, to = pin.groupDragTo
-                        if (from < 0 || to < 0 || i == from) { return i }
-                        if (to > from && i > from && i <= to) { return i - 1 }
-                        if (to < from && i >= to && i < from) { return i + 1 }
-                        return i
-                    }
-                    // The row's lists, for the Instantiator above (whose `model` is its own).
+                    // The row's lists and the group's own options, for the
+                    // popup above.
                     property list<string> childPaths: model.childPaths
-                    // The group's apps changed while one is dragged in its
-                    // popup: the places told are another list's.
-                    property int childCount: model.childPaths.length
-                    onChildCountChanged: {
-                        pin.groupDragFrom = -1
-                        pin.groupDragTo = -1
-                    }
                     property list<string> childNames: model.childNames
                     property list<string> childIcons: model.childIcons
-                    // The group's own options: icons only, in a grid this many across
-                    // (no more than it has apps).
                     property bool iconsOnly: model.iconsOnly
-                    property int  gridCols: Math.max(1, Math.min(model.columns, model.childPaths.length))
+                    property int  groupColumns: model.columns
                 }
             }
         }
@@ -1305,7 +1089,7 @@ BarWindow : AppBarWindow {
                 anchors.centerIn: parent
                 text: ""   // Segoe Fluent Icons: More
                 font.family: "SegoeIcons"
-                font.pixelSize: 16
+                font.pixelSize: Math.round(16 * bar.glyphScale)
                 color: Look.text
             }
             MouseArea {
@@ -1317,7 +1101,7 @@ BarWindow : AppBarWindow {
                 ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: {
                     AppsMenu.close()
-                    if (bar.vertical) { pinMoreMenu.popup(0, 0) } else { pinMoreMenu.open() }
+                    pinMoreMenu.openOut()
                 }
             }
 
@@ -1341,13 +1125,8 @@ BarWindow : AppBarWindow {
                 }
             }
 
-            Menu {
+            BarMenu {
                 id: pinMoreMenu
-                anchorGap: Cfg.menuGap.value
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
                 Instantiator {
                     model: bar.pinOverflow
                     delegate: MenuItem {
@@ -1377,162 +1156,75 @@ BarWindow : AppBarWindow {
                 }
             }
 
-            // A hidden group's apps: as read when it was picked.
+            // A hidden group's apps: its popup, as on the bar (GroupMenu:
+            // names or the icons' grid, each app's own menu, a drag to
+            // reorder -- it was a plain list of names). What it shows is the
+            // group as read when it was picked, and read again after a drag
+            // in it changed it (reloadGroup).
+            property int          groupAt: -1
+            property string       groupToken: ""
+            property PinRef       groupRef: PinRef { at: -1 }
             property list<string> groupPaths: []
             property list<string> groupNames: []
             property list<string> groupIcons: []
-            function showGroup(row: int) {
-                if (row < 0 || row >= bar.pins.count) { return }
+            property bool         groupIconsOnly: false
+            property int          groupColumns: 4
+            function loadGroup(row: int) {
                 let p = bar.pins.get(row)
+                pinMore.groupAt = p.at
+                pinMore.groupToken = p.token
                 pinMore.groupPaths = p.childPaths
                 pinMore.groupNames = p.childNames
                 pinMore.groupIcons = p.childIcons
-                if (bar.vertical) { pinMoreGroup.popup(0, 0) } else { pinMoreGroup.open() }
+                pinMore.groupIconsOnly = p.iconsOnly
+                pinMore.groupColumns = p.columns
+                pinMore.groupRef = PinRef { screen: bar.screenName, at: p.at, token: p.token }
             }
-            Menu {
-                id: pinMoreGroup
-                anchorGap: Cfg.menuGap.value
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
-                Instantiator {
-                    model: pinMore.groupPaths.length
-                    delegate: MenuItem {
-                        text: index < pinMore.groupNames.length ? pinMore.groupNames[index] : ""
-                        icon.source: index < pinMore.groupIcons.length ? pinMore.groupIcons[index] : ""
-                        onTriggered: {
-                            if (index < pinMore.groupPaths.length) { Pins.launchPin(pinMore.groupPaths[index], bar.screenName) }
-                        }
+            function showGroup(row: int) {
+                if (row < 0 || row >= bar.pins.count) { return }
+                pinMore.loadGroup(row)
+                pinMoreGroup.openOut()
+            }
+            // The group at the same place of the saved list, as it is now.
+            function reloadGroup() {
+                let i = 0
+                while (i < bar.pins.count) {
+                    if (bar.pins.get(i).at == pinMore.groupAt && bar.pins.get(i).group) {
+                        pinMore.loadGroup(i)
+                        return
                     }
+                    i = i + 1
                 }
+                pinMoreGroup.close()   // gone meanwhile
+            }
+            GroupMenu {
+                id: pinMoreGroup
+                screenName: bar.screenName
+                groupRef: pinMore.groupRef
+                liveAt: pinMore.groupAt
+                liveToken: pinMore.groupToken
+                paths: pinMore.groupPaths
+                names: pinMore.groupNames
+                icons: pinMore.groupIcons
+                iconsOnly: pinMore.groupIconsOnly
+                columns: pinMore.groupColumns
+                pinSize: bar.pinSize
+                onReordered: { pinMore.reloadGroup() }
             }
 
-            // A hidden pin's own menu: the pin as it was when the menu opened
-            // (found again by its token if the list changed meanwhile,
-            // src/pins.cpp locate).
-            property PinRef itemRef: PinRef { at: -1 }
-            property bool   itemGroup: false
-            property string itemPath: ""
-            property string itemIcon: ""
-            // As a pin's own menu reads them as it opens (openPinMenu): an
-            // app's jump list and the bar's groups (Move to group). The menu
-            // had neither, nor a group's icon entries.
-            property JumpList     itemJumps: JumpList {}
-            property list<string> itemGroups: []
-            // The Recycle Bin's pin: whether it is that, and held anything then.
-            property bool         itemBin: false
-            property bool         itemBinFull: false
+            // A hidden pin's own menu (pinmenu.dil, as a pin on the bar
+            // has): the pin as it is when the menu opens, "Move to the
+            // front" before the bar's first pin as it is then.
             function showItemMenu(row: int) {
                 if (row < 0 || row >= bar.pins.count) { return }
                 let p = bar.pins.get(row)
-                pinMore.itemBin = !p.group && Pins.isRecycleBin(p.path)
-                pinMore.itemBinFull = Pins.recycleBinFull()
-                pinMore.itemRef = PinRef { screen: bar.screenName, at: p.at, token: p.token }
-                pinMore.itemGroup = p.group
-                pinMore.itemPath = p.path
-                pinMore.itemIcon = p.icon
-                pinMore.itemJumps = p.group ? JumpList {} : Jumps.forPath(p.path)
-                pinMore.itemGroups = p.group ? [] : Pins.groupNames(bar.screenName)
-                if (bar.vertical) { pinMoreItem.popup(0, 0) } else { pinMoreItem.open() }
+                pinMoreItem.frontRef = bar.pinRef(0)
+                pinMoreItem.show(PinRef { screen: bar.screenName, at: p.at, token: p.token }, p.group, p.path, p.icon)
             }
-            Menu {
+            PinMenu {
                 id: pinMoreItem
-                anchorGap: Cfg.menuGap.value
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
-                // The app's jump list, as on its pin's own menu.
-                MenuItem {
-                    visible: pinMore.itemJumps.rows.length > 0
-                    enabled: false
-                    text: pinMore.itemJumps.heading
-                    font.weight: Font.DemiBold
-                }
-                Instantiator {
-                    model: pinMore.itemJumps.rows.length
-                    delegate: MenuItem {
-                        id: moreJump
-                        readonly property bool head: pinMore.itemJumps.rows[index].isHeading
-                        text: pinMore.itemJumps.rows[index].name
-                        enabled: !moreJump.head
-                        font.weight: moreJump.head ? Font.DemiBold : 0
-                        onTriggered: { Jumps.open(pinMore.itemJumps.rows[index], bar.screenName) }
-                        Rectangle {
-                            visible: moreJump.head
-                            x: 8
-                            y: 0
-                            width: parent.width - 16
-                            height: 1
-                            color: Theme.outlineVariant
-                        }
-                    }
-                }
-                MenuSeparator { visible: pinMore.itemJumps.rows.length > 0 }
-                MenuItem {
-                    visible: !pinMore.itemGroup
-                    text: dTr("Open")
-                    onTriggered: { Pins.launchPin(pinMore.itemPath, bar.screenName) }
-                }
-                MenuItem {
-                    visible: pinMore.itemBin
-                    enabled: pinMore.itemBinFull
-                    text: dTr("Empty Recycle Bin")
-                    onTriggered: { Pins.emptyRecycleBin() }
-                }
-                MenuItem {
-                    visible: !pinMore.itemGroup && !pinMore.itemBin
-                    text: dTr("Options...")
-                    onTriggered: { Pins.askOptions(pinMore.itemPath) }
-                }
-                // An app into one of the bar's groups.
-                MenuSeparator { visible: pinMore.itemGroups.length > 0 }
-                Instantiator {
-                    model: pinMore.itemGroups.length
-                    delegate: MenuItem {
-                        text: dTr("Move to group: ") + (index < pinMore.itemGroups.length ? pinMore.itemGroups[index] : "")
-                        onTriggered: {
-                            Pins.moveIntoGroup(pinMore.itemRef, index, index < pinMore.itemGroups.length ? pinMore.itemGroups[index] : "")
-                        }
-                    }
-                }
-                MenuItem {
-                    visible: pinMore.itemGroup
-                    text: dTr("Rename group...")
-                    onTriggered: { Pins.renameGroup(pinMore.itemRef) }
-                }
-                MenuItem {
-                    visible: pinMore.itemGroup
-                    text: dTr("Options...")
-                    onTriggered: { Pins.groupOptions(pinMore.itemRef) }
-                }
-                MenuItem {
-                    visible: pinMore.itemGroup
-                    text: dTr("Change icon...")
-                    onTriggered: { Pins.askGroupIcon(pinMore.itemRef) }
-                }
-                MenuItem {
-                    visible: pinMore.itemGroup && pinMore.itemIcon != ""
-                    text: dTr("Default icon")
-                    onTriggered: { Pins.resetGroupIcon(pinMore.itemRef) }
-                }
-                MenuItem {
-                    visible: pinMore.itemGroup
-                    text: dTr("Ungroup")
-                    onTriggered: { Pins.ungroup(pinMore.itemRef) }
-                }
-                MenuSeparator {}
-                // Before the bar's first pin: on the bar again, where it can
-                // be dragged to its place.
-                MenuItem {
-                    text: dTr("Move to the front")
-                    onTriggered: { if (bar.pins.count > 0) { Pins.move(pinMore.itemRef, bar.pinRef(0)) } }
-                }
-                MenuItem {
-                    text: pinMore.itemGroup ? dTr("Unpin group") : dTr("Unpin from taskbar")
-                    onTriggered: { Pins.unpin(pinMore.itemRef) }
-                }
+                screenName: bar.screenName
+                behindMore: true
             }
         }
 
@@ -1639,7 +1331,7 @@ BarWindow : AppBarWindow {
                 anchors.centerIn: parent
                 text: ""            // Segoe Fluent Icons: Pin
                 font.family: "SegoeIcons"
-                font.pixelSize: 16
+                font.pixelSize: Math.round(16 * bar.glyphScale)
                 color: Look.text
             }
         }
@@ -1882,18 +1574,17 @@ BarWindow : AppBarWindow {
                 id: taskMoreArea
                 anchors.fill: parent
                 hoverEnabled: true
+                // What "+3" stands for: it was a number alone.
+                ToolTip.text: dTr("%1 more windows").arg(bar.taskOverflow)
+                ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && !taskMoreMenu.opened
+                ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: {
                     AppsMenu.close()
-                    if (bar.vertical) { taskMoreMenu.popup(0, 0) } else { taskMoreMenu.open() }
+                    taskMoreMenu.openOut()
                 }
             }
-            Menu {
+            BarMenu {
                 id: taskMoreMenu
-                anchorGap: Cfg.menuGap.value
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
                 Instantiator {
                     model: bar.taskOverflow
                     delegate: MenuItem {
@@ -1997,6 +1688,10 @@ BarWindow : AppBarWindow {
                 id: clockArea
                 anchors.fill: parent
                 hoverEnabled: true
+                // The date in full, as Windows' own clock says it on hover.
+                ToolTip.text: Clock.longDate()
+                ToolTip.visible: !Cfg.barTooltipsOff && containsMouse && !calendarMenu.opened
+                ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: {
                     AppsMenu.close()
                     if (Cfg.useOwnCalendar) { bar.openCalendar() } else { Clock.openCalendar() }
@@ -2007,13 +1702,8 @@ BarWindow : AppBarWindow {
             // date as Windows writes them, a month to page through, and
             // Windows' notifications a click away. Out from the bar at the
             // clock, as the other menus, on any edge.
-            Menu {
+            BarMenu {
                 id: calendarMenu
-                anchorGap: Cfg.menuGap.value
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
                 menuWidth: 340
                 // Opened on today, picked: selectedDate below is read once,
                 // when the menu is made, and a day clicked since moves it too.
@@ -2230,7 +1920,7 @@ BarWindow : AppBarWindow {
                     : Cfg.position == BarPosition.Right ? "\uE76B"
                     : "\uE70E"
                 font.family: "SegoeIcons"
-                font.pixelSize: 12
+                font.pixelSize: Math.round(12 * bar.glyphScale)
                 color: Look.text
             }
             // Its place in the bar window, told as a tray icon tells its own
@@ -2261,19 +1951,11 @@ BarWindow : AppBarWindow {
                 hoverEnabled: true
                 onClicked: {
                     AppsMenu.close()
-                    if (bar.vertical) { overflowMenu.popup(0, 0) } else { overflowMenu.open() }
+                    overflowMenu.openOut()
                 }
             }
-            Menu {
+            BarMenu {
                 id: overflowMenu
-                // Out from the bar, as the buttons' menus.
-                anchorGap: Cfg.menuGap.value
-                // Beside a vertical bar: kept this far from it (it opens at the bar and the
-                // work area, which ends at the bar, pushes it clear).
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                topMargin: 0
-                bottomMargin: 0
                 // As wide as its grid, said from what the grid is made of -- its
                 // columns of tray buttons (traybutton.dil's width), trayIconMargin
                 // apart -- and not from overflowGrid.width: the grid is laid out
@@ -2382,21 +2064,11 @@ BarWindow : AppBarWindow {
                     bar.langList = Clock.languages()
                     bar.langNow = Clock.currentLanguage()
                     AppsMenu.close()
-                    if (bar.vertical) { langMenu.popup(0, 0) } else { langMenu.open() }
+                    langMenu.openOut()
                 }
             }
-            Menu {
+            BarMenu {
                 id: langMenu
-                // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value away.
-                anchorGap: Cfg.menuGap.value
-                // Beside a vertical bar: kept this far from it (it opens at the bar and the
-                // work area, which ends at the bar, pushes it clear).
-                leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-                rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-                // The room a menu has is the work area, which ends at the bar: no
-                // margin from that edge, only the gap.
-                topMargin: 0
-                bottomMargin: 0
                 Instantiator {
                     model: bar.langList.length
                     delegate: MenuItem {
@@ -2482,15 +2154,9 @@ BarWindow : AppBarWindow {
                 text: dTr("Task Manager")
                 onTriggered: { AppsMenu.action(AppsAction.TaskManager) }
             }
-            Menu {
+            PowerMenu {
                 title: dTr("Power")
-                MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
-                MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
-                MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
-                MenuItem { visible: bar.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
-                MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
-                MenuItem { visible: bar.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
-                MenuItem { text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+                updatesPending: bar.updatesPending
             }
             MenuSeparator {}
             MenuItem {

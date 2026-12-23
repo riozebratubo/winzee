@@ -5,6 +5,7 @@
 // an app asking where its icon is (Shell_NotifyIconGetRect).
 
 import "globals.dil"
+import "barmenu.dil"
 import "api_clock.dil"
 import "api_tray.dil"
 
@@ -68,7 +69,7 @@ TrayButton : Rectangle {
         onNetworkMenuAsked: {
             if (!btn.isNetwork || btn.inOverflow != behind || monitor != btn.screen) { return }
             Clock.dismissWindowsFlyout()
-            if (Cfg.vertical) { networkMenu.popup(0, 0) } else { networkMenu.open() }
+            networkMenu.openOut()
         }
     }
 
@@ -162,13 +163,8 @@ TrayButton : Rectangle {
 
     // The network icon's right-click menu, as Windows' own: its settings,
     // the adapters, the troubleshooter.
-    Menu {
+    BarMenu {
         id: networkMenu
-        anchorGap: Cfg.menuGap.value
-        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-        topMargin: 0
-        bottomMargin: 0
         MenuItem {
             text: dTr("Network and Internet settings")
             onTriggered: { Tray.openNetwork(NetworkPage.InternetSettings) }
@@ -256,7 +252,7 @@ TrayButton : Rectangle {
                 // Windows' Wi-Fi list (or any flyout of Windows') closed
                 // first: it sits above every window, the menu under it.
                 Clock.dismissWindowsFlyout()
-                if (Cfg.vertical) { networkMenu.popup(0, 0) } else { networkMenu.open() }
+                networkMenu.openOut()
                 return
             }
             Tray.click(btn.key,

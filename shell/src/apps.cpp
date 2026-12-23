@@ -1,4 +1,5 @@
 #include "src/apps.h"
+#include "src/work.h"
 #include "src/bar_window.h"   // when_own_window_shown
 #include "src/tr.h"
 #include "src/system_tools.h"
@@ -171,7 +172,7 @@ void load_shell_tools()
     int expected = 0;
     if (!g_tools_state.compare_exchange_strong(expected, 1))
         return;
-    std::thread([] {
+    work::run("apps: Windows' tools read", [] {
         // Let go only if taken (each worker below the same).
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::vector<ShellTool>                              tools;
@@ -224,7 +225,7 @@ void load_shell_tools()
             if (g_open)   // a search typed meanwhile, a pinned task's name
                 refresh();
         });
-    }).detach();
+    });
 }
 
 // ...when each was last started (Unix seconds), and its score then.
@@ -379,6 +380,21 @@ ui::AppRow app_row(const wz::db::App& a, int depth, const char* prefix)
     r.depth = depth;
     r.path  = a.path;
     return r;
+}
+
+std::string pin_name(const std::string& p);   // below
+
+// A menu pin's name as its row shows it: the user's own, when the same path
+// is pinned on a bar and named there (its Options' "Name") -- the bar showed
+// that name and the menu's pin of the same app the default one -- else the
+// app's as the list has it (`listed`, null: no app of the list), else
+// pin_name's.
+std::string menu_pin_name(const std::string& p, const wz::db::App* listed)
+{
+    const std::string own = store::pin_name(p);
+    if (!own.empty())
+        return own;
+    return listed ? listed->name : pin_name(p);
 }
 
 // A menu pin's name when it is no app of the list: a task of Windows' All
@@ -659,7 +675,7 @@ void refresh()
             ui::AppRow r;
             const wz::db::App* a = app_at(p);
             r.key    = "p:" + p;
-            r.name   = a ? a->name : pin_name(p);
+            r.name   = menu_pin_name(p, a);
             r.icon   = engine::file_icon_source(p);
             r.path   = p;
             r.pinned = true;
@@ -724,7 +740,7 @@ void refresh()
             ui::AppRow r;
             const wz::db::App* a = app_at(p);
             r.key    = "p:" + p;
-            r.name   = a ? a->name : pin_name(p);
+            r.name   = menu_pin_name(p, a);
             r.icon   = engine::file_icon_source(p);
             r.path   = p;
             r.pinned = true;
@@ -969,7 +985,7 @@ void rescan()
     const bool    packages = g_rescan_packages;
     g_rescan_packages      = false;
     // What the last scan found, for the shortcuts unchanged since.
-    std::thread([pass, packages, previous = g_apps] {
+    work::run("apps: scan", [pass, packages, previous = g_apps] {
         const HRESULT co     = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         bool          missed = false;
         auto          apps   = engine::scan_apps(pass, previous, packages, &missed);
@@ -982,7 +998,7 @@ void rescan()
                 g_rescan_packages = true;
             scanned(std::move(apps), pass);
         });
-    }).detach();
+    });
 }
 
 HWND menu_window()
@@ -1229,7 +1245,7 @@ void rescan_soon()
 
 void watch_app_sources()
 {
-    std::thread([] {
+    work::run("apps: watch for installed apps", [] {
         std::vector<HANDLE> waits;
         for (const KNOWNFOLDERID* id : { &FOLDERID_Programs, &FOLDERID_CommonPrograms })
         {
@@ -1312,7 +1328,7 @@ void watch_app_sources()
             dil::post([] { rescan_soon(); });
         }
         let_go();
-    }).detach();
+    }, work::Lasting);
 }
 
 // SeShutdownPrivilege enabled in the process's token: ExitWindowsEx's
@@ -1354,6 +1370,74 @@ void shutdown_privilege()
 
 constexpr wchar_t kOrchestrator[] = L"SOFTWARE\\Microsoft\\WindowsUpdate\\Orchestrator";
 
+// ---- A method of an undocumented interface, called by its place in the
+// vtable (announce_to_updates, below). The interface's IID answering
+// QueryInterface is all that says the layout is the one known: should a
+// build of Windows keep the IID and move the method, the call went wherever
+// that slot then pointed -- in the shell's own process. Two guards: the slot
+// must hold the address of committed, executable code (slot_code), and the
+// call runs under a structured exception handler, so a method of another
+// shape that faults ends as "not told" and the shutdown goes on with the
+// flags as they were. (Each call in a function of its own: one with __try
+// can hold no C++ object.)
+bool readable(const void* p, size_t bytes)
+{
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (::VirtualQuery(p, &mbi, sizeof mbi) != sizeof mbi || mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)))
+        return false;
+    const auto* end = static_cast<const BYTE*>(mbi.BaseAddress) + mbi.RegionSize;
+    return static_cast<const BYTE*>(p) + bytes <= end;
+}
+
+void* slot_code(IUnknown* o, int slot)
+{
+    if (!o || !readable(o, sizeof(void*)))
+        return nullptr;
+    void** vt = *reinterpret_cast<void***>(o);
+    if (!vt || !readable(vt + 3 + slot, sizeof(void*)))
+        return nullptr;
+    void*                    fn = vt[3 + slot];
+    MEMORY_BASIC_INFORMATION mbi{};
+    constexpr DWORD          kExec = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    if (!fn || ::VirtualQuery(fn, &mbi, sizeof mbi) != sizeof mbi || mbi.State != MEM_COMMIT || !(mbi.Protect & kExec))
+        return nullptr;
+    return fn;
+}
+
+HRESULT call_create(IUnknown* o, int slot, IUnknown** out)
+{
+    using Fn = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, IUnknown**);
+    void* fn = slot_code(o, slot);
+    if (!fn)
+        return E_NOINTERFACE;
+    __try
+    {
+        return reinterpret_cast<Fn>(fn)(o, out);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        *out = nullptr;
+        return E_UNEXPECTED;
+    }
+}
+
+HRESULT call_set_flags(IUnknown* o, int slot, DWORD flags, DWORD* changed)
+{
+    using Fn = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, DWORD, DWORD*);
+    void* fn = slot_code(o, slot);
+    if (!fn)
+        return E_NOINTERFACE;
+    __try
+    {
+        return reinterpret_cast<Fn>(fn)(o, flags, changed);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return E_UNEXPECTED;
+    }
+}
+
 // With Windows Update's enhanced shutdown on (its Orchestrator key's
 // EnhancedShutdownEnabled), Windows installs the prepared updates at a
 // shutdown only when the shutdown was told to its update orchestrator first,
@@ -1382,9 +1466,6 @@ DWORD announce_to_updates(DWORD flags)
         { { 0x833EE9A0, 0x2999, 0x432C, { 0x8E, 0xF2, 0x87, 0xA8, 0xEC, 0x2D, 0x74, 0x8D } }, 30 },   // Windows 10
         { { 0xB96BA95F, 0x9479, 0x4656, { 0xB7, 0xA1, 0x6F, 0x3A, 0x69, 0x09, 0x19, 0x10 } }, 31 },   // Windows 11
     };
-    using CreateFn = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, IUnknown**);
-    using SetFn    = HRESULT(STDMETHODCALLTYPE*)(IUnknown*, DWORD, DWORD*);
-    auto method    = [](IUnknown* o, int slot) { return (*reinterpret_cast<void***>(o))[3 + slot]; };
 
     DWORD     out  = flags;
     IUnknown* orch = nullptr;
@@ -1395,7 +1476,7 @@ DWORD announce_to_updates(DWORD flags)
         return flags;
     }
     IUnknown* manager = nullptr;
-    if (SUCCEEDED(reinterpret_cast<CreateFn>(method(orch, 3))(orch, &manager)) && manager)
+    if (SUCCEEDED(call_create(orch, 3, &manager)) && manager)
     {
         bool told = false;
         for (const auto& ux : kUx)
@@ -1404,7 +1485,7 @@ DWORD announce_to_updates(DWORD flags)
             if (FAILED(manager->QueryInterface(ux.iid, reinterpret_cast<void**>(&m))) || !m)
                 continue;
             DWORD changed = flags;
-            if (SUCCEEDED(reinterpret_cast<SetFn>(method(m, ux.slot))(m, flags, &changed)))
+            if (SUCCEEDED(call_set_flags(m, ux.slot, flags, &changed)))
             {
                 out  = changed;
                 told = true;
@@ -1423,23 +1504,43 @@ DWORD announce_to_updates(DWORD flags)
 // Off the frame thread: the orchestrator is another process.
 void shut_down_installing_updates(bool restart)
 {
-    std::thread([restart] {
+    // The question asked when other people are signed in (below), translated
+    // here on the frame thread as the rest of the shell's texts.
+    const std::wstring ask   = store::widen(restart
+        ? tr("Other people are still signed in to this PC. Restarting now could make them lose unsaved work.\n\nRestart anyway?")
+        : tr("Other people are still signed in to this PC. Shutting down now could make them lose unsaved work.\n\nShut down anyway?"));
+    const std::wstring title = store::widen(restart ? tr("Update and restart") : tr("Update and shut down"));
+    work::run("apps: update and shut down", [restart, ask, title] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         shutdown_privilege();
-        // As Windows does it: the updates installed, other users' sessions
-        // ended, and (a restart) the user signed in again to finish them
-        // (ARSO, which the user's own "Use my sign-in info" setting governs).
-        DWORD flags = (restart ? SHUTDOWN_RESTART : SHUTDOWN_POWEROFF) | SHUTDOWN_INSTALL_UPDATES | SHUTDOWN_FORCE_OTHERS |
-                      SHUTDOWN_ARSO;
-        flags = announce_to_updates(flags);
+        // As Windows does it: the updates installed and (a restart) the user
+        // signed in again to finish them (ARSO, which the user's own "Use my
+        // sign-in info" setting governs). Other users' sessions are not ended
+        // without a word: SHUTDOWN_FORCE_OTHERS went with every pick, and
+        // whoever else was signed in lost their work unasked. Windows refuses
+        // the shutdown while they are there; asked then, as Windows' own
+        // Start asks, and only a "yes" ends them.
+        DWORD flags = (restart ? SHUTDOWN_RESTART : SHUTDOWN_POWEROFF) | SHUTDOWN_INSTALL_UPDATES | SHUTDOWN_ARSO;
+        flags = announce_to_updates(flags) & ~(DWORD)SHUTDOWN_FORCE_OTHERS;
         dil::log_info("winzee", "apps: %s with the updates (flags 0x%lx)", restart ? "restarting" : "shutting down",
                       (unsigned long)flags);
-        const DWORD r = ::InitiateShutdownW(nullptr, nullptr, 0, flags, SHTDN_REASON_FLAG_PLANNED);
+        DWORD r = ::InitiateShutdownW(nullptr, nullptr, 0, flags, SHTDN_REASON_FLAG_PLANNED);
+        if (r == ERROR_SHUTDOWN_USERS_LOGGED_ON)
+        {
+            if (::MessageBoxW(nullptr, ask.c_str(), title.c_str(),
+                              MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST) == IDYES)
+                r = ::InitiateShutdownW(nullptr, nullptr, 0, flags | SHUTDOWN_FORCE_OTHERS, SHTDN_REASON_FLAG_PLANNED);
+            else
+            {
+                dil::log_info("winzee", "apps: other users are signed in: not %s", restart ? "restarted" : "shut down");
+                r = ERROR_SUCCESS;
+            }
+        }
         if (r != ERROR_SUCCESS)
             dil::log_warning("winzee", "apps: InitiateShutdown failed (%lu)", (unsigned long)r);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    }, work::Lasting);
 }
 
 // ---- Sleep on a Modern Standby machine (AoAc)
@@ -1869,7 +1970,7 @@ void run_as_admin(const std::string& key)
     close();
     ::AllowSetForegroundWindow(ASFW_ANY);
     // Off the frame thread: ShellExecuteEx waits for the consent prompt.
-    std::thread([path, file = store::widen(path)] {
+    work::run("apps: run as administrator", [path, file = store::widen(path)] {
         const HRESULT co  = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring  dir = file.substr(0, file.find_last_of(L"\\/"));
         if (dir.size() == 2 && dir[1] == L':')
@@ -1888,7 +1989,7 @@ void run_as_admin(const std::string& key)
             dil::log_warning("winzee", "apps: Run as administrator failed (%lu)", err);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    }, work::Lasting);
 }
 
 bool has_file_location(const std::string& key) { return on_a_disk(item_path_of(key)); }
@@ -1902,7 +2003,7 @@ void open_file_location(const std::string& key)
     ::AllowSetForegroundWindow(ASFW_ANY);
     // Its folder with it selected, as Windows' Start does for a shortcut
     // (the Start Menu folder it is in); a folder window of the shell's own.
-    std::thread([file = store::widen(path)] {
+    work::run("apps: open file location", [file = store::widen(path)] {
         const HRESULT    co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         PIDLIST_ABSOLUTE id = nullptr;
         HRESULT          hr = ::SHParseDisplayName(file.c_str(), nullptr, &id, 0, nullptr);
@@ -1913,7 +2014,7 @@ void open_file_location(const std::string& key)
         ::CoTaskMemFree(id);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    });
 }
 
 // An app: a packaged one, or a shortcut or program on a disk that is not
@@ -1946,7 +2047,7 @@ void uninstall(const std::string& key)
     // Anything else -- and a packaged app whose menu has no such command --
     // Windows' list of installed apps, where it is uninstalled from: a
     // shortcut does not say which installed program it belongs to.
-    std::thread([path, item = store::widen(path), own = packaged(path)] {
+    work::run("apps: uninstall", [path, item = store::widen(path), own = packaged(path)] {
         if (own && engine::shell_invoke_verb(item, L"uninstall"))
             return;
         if (own)
@@ -1958,7 +2059,7 @@ void uninstall(const std::string& key)
             dil::log_warning("winzee", "apps: Windows' list of installed apps did not open (%lu)", ::GetLastError());
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    }, work::Lasting);
 }
 
 bool has_more_options(const std::string& key) { return !item_path_of(key).empty(); }
@@ -2060,7 +2161,7 @@ void action(int what)
     case A::Explorer: pins::launch(windows_dir_path("explorer.exe"), g_screen); break;
     case A::WindowsSettings: pins::launch("ms-settings:", g_screen); break;
     case A::Run:   // Windows' own Run dialog, through the shell's automation object
-        std::thread([] {
+        work::run("apps: Run dialog", [] {
             const HRESULT   co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             IShellDispatch* sd = nullptr;
             if (SUCCEEDED(::CoCreateInstance(CLSID_Shell, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sd))) && sd)
@@ -2070,7 +2171,7 @@ void action(int what)
             }
             if (SUCCEEDED(co))
                 ::CoUninitialize();
-        }).detach();
+        }, work::Lasting);
         break;
     case A::TaskManager: pins::launch(system_dir_path("Taskmgr.exe"), g_screen); break;
     // The classic menu's right column: places, opened as Windows 7's were.
@@ -2097,7 +2198,7 @@ void action(int what)
         // until then, and winzee.dll's records timed out on the way down.
         // A Modern Standby machine (AoAc): locked when its settings say so,
         // then its displays off (lock_before_sleep, displays_off).
-        std::thread([] {
+        work::run("apps: sleep", [] {
             SYSTEM_POWER_CAPABILITIES caps{};
             const bool known   = ::GetPwrCapabilities(&caps) != FALSE;
             const bool standby = known && caps.AoAc && !caps.SystemS1 && !caps.SystemS2 && !caps.SystemS3;
@@ -2117,7 +2218,7 @@ void action(int what)
             shutdown_privilege();
             if (!::SetSuspendState(FALSE, FALSE, FALSE))
                 dil::log_warning("winzee", "apps: Sleep refused (%lu)", ::GetLastError());
-        }).detach();
+        }, work::Lasting);
         break;
     case A::UpdateAndShutDown: shut_down_installing_updates(false); break;
     case A::UpdateAndRestart: shut_down_installing_updates(true); break;

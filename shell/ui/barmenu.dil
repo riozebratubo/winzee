@@ -1,0 +1,34 @@
+// A menu of the bar's: out from the bar (below a top bar, above a bottom
+// one), Cfg.menuGap away from it, as every one of them opens. What each of
+// them wrote out for itself before -- its gap and its four margins -- is
+// said here once; a menu's own items are written where it is used:
+//
+//     BarMenu {
+//         id: langMenu
+//         MenuItem { ... }
+//     }
+//     ...
+//     langMenu.openOut()
+
+import "globals.dil"
+
+BarMenu : Menu {
+    id: barMenu
+
+    // Out from the bar, Cfg.menuGap away.
+    anchorGap: Cfg.menuGap.value
+    // Beside a vertical bar: kept this far from it (it opens at the bar and
+    // the work area, which ends at the bar, pushes it clear).
+    leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
+    rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+    // The room a menu has is the work area, which ends at the bar: no margin
+    // from that edge, only the gap.
+    topMargin: 0
+    bottomMargin: 0
+
+    // Opened from what it is written in: beside a vertical bar (left or
+    // right), out from a horizontal one.
+    function openOut() {
+        if (Cfg.vertical) { barMenu.popup(0, 0) } else { barMenu.open() }
+    }
+}

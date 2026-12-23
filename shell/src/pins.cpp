@@ -1,4 +1,5 @@
 #include "src/pins.h"
+#include "src/work.h"
 #include "src/tr.h"
 
 #include "src/apps.h"
@@ -1381,7 +1382,7 @@ void ask_bin()
         return;
     }
     g_bin_asking = true;
-    std::thread([] {
+    work::run("pins: Recycle Bin state", [] {
         const HRESULT co  = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         bool          any   = false;
         bool          known = false;   // the bin answered: empty or not is what it said
@@ -1418,7 +1419,7 @@ void ask_bin()
                 ask_bin();
             }
         });
-    }).detach();
+    });
 }
 
 LRESULT CALLBACK bin_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1498,7 +1499,7 @@ const std::string& bin_name()
 // warning for what is too big for the bin and would be deleted for good.
 void recycle(std::vector<std::wstring> files)
 {
-    std::thread([files = std::move(files)] {
+    work::run("pins: to the Recycle Bin", [files = std::move(files)] {
         const HRESULT   co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         IFileOperation* op = nullptr;
         int             n  = 0;
@@ -1528,7 +1529,7 @@ void recycle(std::vector<std::wstring> files)
                           (unsigned long)hr);
             ask_bin();
         });
-    }).detach();
+    }, work::Lasting);
 }
 
 std::string stem(const std::string& path)
@@ -1684,7 +1685,7 @@ void read_later(const std::string& path)
 {
     if (!g_reading.insert(path).second)
         return;   // being read already
-    std::thread([path] {
+    work::run("pins: shortcut read", [path] {
         // Let go only if taken (as shell_execute): an init that failed has
         // nothing to undo.
         const HRESULT co   = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -1702,7 +1703,7 @@ void read_later(const std::string& path)
                 refresh_all();
             });
         });
-    }).detach();
+    });
 }
 
 const Identity& identity_of(const std::string& path)
@@ -2004,9 +2005,59 @@ struct NameAsk
 };
 NameAsk g_ask;
 
+// A pinned app's options (its Options window: "Name", "Open in", "Window")
+// are kept by the pin's path, and stayed when the pin went: an app pinned
+// again months later came back under the name, in the folder and with the
+// layout its old pin had, with nothing to say why. Dropped here, after a
+// list was written, for every path pinned nowhere any more -- on no bar's
+// list (the shared one, each monitor's), in no group, and not in an apps
+// menu's pins (which show the same name). Nothing is dropped when a list
+// could not be read: an empty answer then is not "pinned nowhere".
+void drop_orphan_options()
+{
+    const auto open_in = store::pin_open_ins();
+    const auto place   = store::pin_places();
+    const auto name    = store::pin_names();
+    if (open_in.empty() && place.empty() && name.empty())
+        return;
+    const unsigned                  failures = store::read_failures();
+    std::unordered_set<std::string> pinned;
+    for (const store::PinList which : { store::BarPins, store::MenuPins })
+    {
+        std::vector<std::string> monitors = store::pin_monitors(which);
+        monitors.push_back("");   // the shared list (pin_monitors leaves it out)
+        for (const auto& m : monitors)
+            for (const auto& t : store::pins(which, m))
+            {
+                if (!is_group_token(t))
+                {
+                    pinned.insert(t);
+                    continue;
+                }
+                for (const auto& child : parse_group(t).children)
+                    pinned.insert(child);
+            }
+    }
+    if (store::read_failures() != failures)
+        return;
+    int dropped = 0;
+    for (const auto& [path, v] : open_in)
+        if (!pinned.count(path))
+            store::set_pin_open_in(path, {}), ++dropped;
+    for (const auto& [path, v] : place)
+        if (!pinned.count(path))
+            store::set_pin_place(path, {}), ++dropped;
+    for (const auto& [path, v] : name)
+        if (!pinned.count(path))
+            store::set_pin_name(path, {}), ++dropped;
+    if (dropped)
+        dil::log_info("winzee", "pins: %d option(s) of apps no longer pinned dropped", dropped);
+}
+
 void write(const std::string& screen, const std::vector<std::string>& list)
 {
     store::set_pins(store::BarPins, list_key(screen), list);
+    drop_orphan_options();
     // Bars sharing the list (all of them, without per-monitor pins) follow.
     refresh_all();
 }
@@ -2050,6 +2101,19 @@ void displays_changed()
     // bar's list_key is the monitor on its output now.
     refresh_all();
 }
+
+namespace {
+// A folder opened Windows' own way, off the frame thread: when there is no
+// winzee.dll to ask (link::open_folder says so at once), or when it was asked
+// and the record did not reach it (said later, on the frame thread).
+void open_folder_ourselves(const std::wstring& folder, HMONITOR on, int ticket)
+{
+    work::run("pins: launch a folder", [folder, on, ticket] {
+        if (!shell_execute(folder, on))
+            dil::post([ticket] { launch_failed(ticket); });
+    });
+}
+} // namespace
 
 void launch_pin(const std::string& path, const std::string& screen)
 {
@@ -2099,7 +2163,8 @@ void launch(const std::string& path, const std::string& screen, const std::strin
     // -- no explorer.exe started, which would hand the window over and quit --
     // and made by it on the bar's monitor (the record says which; the move
     // after the launch then finds it in place).
-    if (!folder.empty() && link::open_folder(folder, on))
+    if (!folder.empty() &&
+        link::open_folder(folder, on, [folder, on, ticket] { open_folder_ourselves(folder, on, ticket); }))
     {
         store::note_launch(path);
         return;
@@ -2114,7 +2179,7 @@ void launch(const std::string& path, const std::string& screen, const std::strin
     // The launch counted (the apps menu's most used) only once it started:
     // a failed one counted too. On the frame thread, as winzee.db is used.
     auto started = [path] { dil::post([path] { store::note_launch(path); }); };
-    std::thread([file, on, ask_folder, started, open_in, show, ticket] {
+    work::run("pins: launch", [file, on, ask_folder, started, open_in, show, ticket] {
         if (ask_folder && is_folder(file))
         {
             dil::post([file, on, started, ticket] {
@@ -2122,15 +2187,17 @@ void launch(const std::string& path, const std::string& screen, const std::strin
                 // not the next one of any program.
                 if (g_placing.hook && g_placing.ticket == ticket)
                     g_placing.owner = LaunchOwner{ explorer_program(), {} };
-                if (link::open_folder(file, on))
+                // (Asked and not delivered: opened here after all -- its
+                // launch is counted already.)
+                if (link::open_folder(file, on, [file, on, ticket] { open_folder_ourselves(file, on, ticket); }))
                     started();
                 else
-                    std::thread([file, on, started, ticket] {
+                    work::run("pins: launch a folder", [file, on, started, ticket] {
                         if (shell_execute(file, on))
                             started();
                         else
                             dil::post([ticket] { launch_failed(ticket); });
-                    }).detach();
+                    });
             });
             return;
         }
@@ -2143,7 +2210,7 @@ void launch(const std::string& path, const std::string& screen, const std::strin
         }
         else
             dil::post([ticket] { launch_failed(ticket); });
-    }).detach();
+    });
 }
 
 void launch_folder(const std::string& path, const std::string& screen)
@@ -2158,13 +2225,11 @@ void launch_folder(const std::string& path, const std::string& screen)
     // As a pinned folder opens (launch): a new window of the shell's
     // Explorer, on the bar's monitor, put in front as it comes.
     start_placing(moving_off() ? nullptr : on, false, LaunchOwner{ explorer_program(), {} });
-    if (link::open_folder(folder, on))
+    const int ticket = g_placing.ticket;
+    if (link::open_folder(folder, on, [folder, on, ticket] { open_folder_ourselves(folder, on, ticket); }))
         return;
     // No winzee.dll to ask: Windows' own way, off the frame thread.
-    std::thread([folder, on, ticket = g_placing.ticket] {
-        if (!shell_execute(folder, on))
-            dil::post([ticket] { launch_failed(ticket); });
-    }).detach();
+    open_folder_ourselves(folder, on, ticket);
 }
 
 // ---- Files dropped on a pinned app: opened with it (Windows' taskbar's way)
@@ -2401,7 +2466,7 @@ bool open_with(const std::string& path, const std::string& files_utf8, const std
     // shortcut's own show command, it showed at its size a moment before the
     // hold maximized it.
     const bool maximized = place == Place::Max;
-    std::thread([path, pin, files, on, open_in, maximized, ticket] {
+    work::run("pins: open files with", [path, pin, files, on, open_in, maximized, ticket] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         OpenWith o;
         bool     ok = false;
@@ -2453,7 +2518,7 @@ bool open_with(const std::string& path, const std::string& files_utf8, const std
             dil::post([path] { store::note_launch(path); });
         else   // nothing started: its window is not waited for (launch_failed)
             dil::post([ticket] { launch_failed(ticket); });
-    }).detach();
+    });
     return true;
 }
 
@@ -2826,7 +2891,7 @@ void sweep_pinned_shortcuts()
         dil::log_warning("winzee", "pins: a pin list could not be read: no relaunch shortcut is deleted this time");
         return;
     }
-    std::thread([dir, read_at, used = std::move(used)] {
+    work::run("pins: sweep shortcuts", [dir, read_at, used = std::move(used)] {
         WIN32_FIND_DATAW fd{};
         HANDLE           find = ::FindFirstFileW((dir + L"\\*.lnk").c_str(), &fd);
         if (find == INVALID_HANDLE_VALUE)
@@ -2855,7 +2920,7 @@ void sweep_pinned_shortcuts()
         if (removed || failed)
             dil::log_info("winzee", "pins: %d relaunch shortcut(s) no pin refers to deleted%s", removed,
                           failed ? " (some could not be)" : "");
-    }).detach();
+    });
 }
 
 } // namespace
@@ -3013,7 +3078,7 @@ void empty_recycle_bin()
     // Windows' own question, progress and sound; on a thread of its own, as
     // the pickers (its dialog has no owner: the bar keeps taking clicks).
     ::AllowSetForegroundWindow(ASFW_ANY);
-    std::thread([] {
+    work::run("pins: empty the Recycle Bin", [] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const HRESULT hr = ::SHEmptyRecycleBinW(nullptr, nullptr, 0);
         if (SUCCEEDED(co))
@@ -3022,7 +3087,7 @@ void empty_recycle_bin()
             dil::log_info("winzee", "pins: Empty Recycle Bin (0x%08lX)", (unsigned long)hr);
             ask_bin();
         });
-    }).detach();
+    }, work::Lasting);
 }
 
 bool pin_path_at(const std::string& screen, const std::string& path, int at)
@@ -3099,7 +3164,7 @@ void ask_pin_program(const std::string& screen)
     const std::wstring every    = store::widen(tr("Every file"));
     const std::wstring title    = store::widen(tr("Pin to the taskbar"));
     const std::wstring ok       = store::widen(tr("Pin"));
-    std::thread([screen, programs, every, title, ok] {
+    work::run("pins: program picker", [screen, programs, every, title, ok] {
         picker_running(g_pin_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring     chosen;
@@ -3139,7 +3204,7 @@ void ask_pin_program(const std::string& screen)
                 if (!pin_path_at(screen, path, -1))
                     dil::log_info("winzee", "pins: %s is pinned already", path.c_str());
             });
-    }).detach();
+    }, work::Lasting);
 }
 
 namespace {
@@ -3515,7 +3580,7 @@ void ask_options(const std::string& path)
     ui::Pins::optionsAsked(g_options_ticket, tr_args("%1 - Options", { name_of(path) }), name_of(path),
                            g_options_default_name, store::pin_open_in(path), place_index(store::pin_place(path)),
                            ends_with_lnk(file) ? std::string() : store::narrow(folder_of(file)), on_disk_path(file));
-    std::thread([ticket = g_options_ticket, file] {
+    work::run("pins: shortcut folder read", [ticket = g_options_ticket, file] {
         const HRESULT     co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const OpenInFacts f  = open_in_facts(file);
         if (SUCCEEDED(co))
@@ -3525,7 +3590,7 @@ void ask_options(const std::string& path)
                 return;   // the window was closed or opened for another pin meanwhile
             ui::Pins::optionsFolderLearned(ticket, dflt, can);
         });
-    }).detach();
+    });
 }
 
 void options_answered(int ticket, bool ok, const std::string& name, const std::string& open_in, int place)
@@ -3548,6 +3613,7 @@ void options_answered(int ticket, bool ok, const std::string& name, const std::s
         store::set_pin_name(path, own);
         dil::log_info("winzee", "pins: %s is named %s", path.c_str(), own.empty() ? "by default" : own.c_str());
         refresh_all();
+        apps::refresh_icons();   // the apps menu's pin of it shows the same name
     }
     // Trimmed, without a trailing '\' (but "C:\" kept), quotes dropped (a
     // path pasted from "Copy as path").
@@ -3584,7 +3650,7 @@ void browse_open_in(int ticket, const std::string& start)
     ::GetWindowThreadProcessId(fg, &pid);
     HWND parent = pid == ::GetCurrentProcessId() ? fg : nullptr;
     const std::wstring title = store::widen(tr("Open in"));   // on the frame thread (ask_pin_program)
-    std::thread([start, parent, ticket, title] {
+    work::run("pins: folder picker", [start, parent, ticket, title] {
         picker_running(g_folder_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring     chosen;
@@ -3627,7 +3693,7 @@ void browse_open_in(int ticket, const std::string& start)
                     return;   // closed meanwhile
                 ui::Pins::openInBrowsed(ticket, dir);
             });
-    }).detach();
+    }, work::Lasting);
 }
 
 void remove_from_group(const std::string& screen, int group_index, const std::string& group_token, int child,
@@ -3809,7 +3875,7 @@ void ask_group_icon(const std::string& screen, int index, const std::string& ask
     // its modal loop never runs inside DIL's frame. One at a time (Picker).
     if (picker_open(g_icon_picker))
         return;
-    std::thread([screen, index, token, file, at] {
+    work::run("pins: icon picker", [screen, index, token, file, at] {
         picker_running(g_icon_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         wchar_t buf[MAX_PATH] = {};
@@ -3837,7 +3903,7 @@ void ask_group_icon(const std::string& screen, int index, const std::string& ask
             dil::log_info("winzee", "pins: group %s has its own icon %s", g.name.c_str(), cover.c_str());
             write(screen, list);
         });
-    }).detach();
+    }, work::Lasting);
 }
 
 void reset_group_icon(const std::string& screen, int index, const std::string& token)

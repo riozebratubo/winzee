@@ -261,8 +261,12 @@ global Cfg reflect
     readonly property IntSetting clockWidth: IntSetting { value: 80, min: 40, max: 400 }
     // Between the time and the date; below 0 the two lines draw closer.
     readonly property IntSetting clockLineSpacing: IntSetting { value: 0, min: -6, max: 20 }
-    readonly property string clockTimeFormat: "$hh:$mm"
-    readonly property string clockDateFormat: "$dd/$mm/$yyyy"
+    // Empty (the default): as Windows writes them for the user's region, its
+    // short time and short date (src/clock.cpp format). Else a pattern of
+    // Winzee's own tokens (src/clock_format.h): Winzoo's defaults were
+    // "$hh:$mm" and "$dd/$mm/$yyyy", 24-hour and day-first everywhere.
+    readonly property string clockTimeFormat: ""
+    readonly property string clockDateFormat: ""
     readonly property IntSetting clockTimeFontSize: IntSetting { value: 12, min: 6, max: 36 }   // points
     readonly property IntSetting clockDateFontSize: IntSetting { value: 10, min: 6, max: 36 }
     readonly property color clockTimeColor: "#F0F0F0"

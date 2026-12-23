@@ -24,8 +24,12 @@ namespace backup {
 // Asks where (a Save dialog), then writes. What happened goes to
 // SettingsUi.backupStatus.
 void export_ask();
-// Asks which file (an Open dialog), then reads it in.
+// Asks which file (an Open dialog), reads it and says what it would do
+// (SettingsUi.importAsked: backup_summary.h) -- nothing is changed until
+// import_confirmed(), the user's yes to that; import_canceled() is their no.
 void import_ask();
+void import_confirmed();
+void import_canceled();
 
 // The work itself, frame thread: "" when it went well, else why not.
 std::string export_to(const std::wstring& path);

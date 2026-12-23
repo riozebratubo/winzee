@@ -9,13 +9,18 @@
 #include "src/tasks.h"
 #include "src/thumbs.h"
 #include "src/tray.h"
+#include "src/work.h"
 
 #include "winzee/ipc.h"
 
 #include <shellapi.h>   // ABE_*
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
+#include <deque>
+#include <functional>
+#include <mutex>
 #include <vector>
 
 #include "dil/runtime/dil_after.h"
@@ -28,7 +33,7 @@ namespace link {
 namespace {
 
 HWND     g_wnd       = nullptr;
-uint32_t g_seq       = 0;
+std::atomic<uint32_t> g_seq{ 0 };   // the frame thread's sends (bye) and the sender's
 int      g_bars      = 0;       // docked, as bars_up() said; 0: not yet
 bool     g_connected = false;
 bool     g_env_fix   = false;   // WINZEE_WORKAREA_FIX=1: the work-area fix by hand (no DLL)
@@ -106,12 +111,14 @@ HWND dll_window()
     return g_dll;
 }
 
-bool send(IpcKind kind, const void* body, uint32_t size)
+// One record sent now, on the calling thread, which waits for winzee.dll's
+// answer (2 s at most). Only for the shell's last word (bye): everything
+// else goes through post_record, below.
+bool send_now(HWND to, IpcKind kind, const void* body, uint32_t size)
 {
-    HWND to = dll_window();
     if (!to)
         return false;
-    bool ok = IpcSend(to, g_wnd, kind, ++g_seq, body, size);
+    const bool ok = IpcSend(to, g_wnd, kind, ++g_seq, body, size);
     if (!ok)
     {
         const DWORD err = ::GetLastError();
@@ -119,6 +126,77 @@ bool send(IpcKind kind, const void* body, uint32_t size)
                          err == ERROR_ACCESS_DENIED ? ": refused" : "");
     }
     return ok;
+}
+
+// ---- The sender: the shell's records to winzee.dll, off the frame thread
+//
+// A record is a WM_COPYDATA sent with SendMessageTimeout: the sender waits
+// until winzee.dll's link thread has taken it, up to 2 s. Every one of them
+// was sent from the frame thread -- each button's and each tray icon's place
+// as it moved, the state after a Hello, a folder to open -- so an Explorer
+// that was busy (starting, or hung) froze the bars for two seconds a record.
+// They go from a thread of their own now, one after the other in the order
+// asked; what came of each is told back on the frame thread (`done`), where
+// the retries that were written around each send still decide what to do.
+// Nothing here is read by the sender but its queue: the window a record goes
+// to is looked up on the frame thread, as it is asked.
+struct Out
+{
+    HWND                      to = nullptr;
+    IpcKind                   kind{};
+    std::vector<BYTE>         body;
+    std::function<void(bool)> done;   // on the frame thread; may be empty
+};
+std::mutex      g_out_lock;
+std::deque<Out> g_out;
+HANDLE          g_out_wake    = nullptr;   // auto-reset: something was queued
+bool            g_sender_up   = false;
+
+void sender()
+{
+    for (;;)
+    {
+        ::WaitForSingleObject(g_out_wake, INFINITE);
+        for (;;)
+        {
+            Out o;
+            {
+                std::lock_guard<std::mutex> lock(g_out_lock);
+                if (g_out.empty())
+                    break;
+                o = std::move(g_out.front());
+                g_out.pop_front();
+            }
+            const bool ok = send_now(o.to, o.kind, o.body.empty() ? nullptr : o.body.data(), (uint32_t)o.body.size());
+            if (o.done && !work::ending())
+                dil::post([done = std::move(o.done), ok] { done(ok); });
+        }
+    }
+}
+
+// Asks for one record to be sent. `done(ok)` comes later, on the frame
+// thread: false when winzee.dll is not there, did not take it, or the sender
+// could not be had.
+void post_record(IpcKind kind, const void* body, uint32_t size, std::function<void(bool)> done = {})
+{
+    HWND to = dll_window();
+    if (!to || !g_sender_up)
+    {
+        if (done)
+            dil::post([done = std::move(done)] { done(false); });
+        return;
+    }
+    Out o;
+    o.to   = to;
+    o.kind = kind;
+    if (size)
+        o.body.assign(static_cast<const BYTE*>(body), static_cast<const BYTE*>(body) + size);
+    o.done = std::move(done);
+    {
+        std::lock_guard<std::mutex> lock(g_out_lock);
+        g_out.push_back(std::move(o));
+    }
+    ::SetEvent(g_out_wake);
 }
 
 // The edge Windows' flyouts (Quick Settings, the Notification Center) open
@@ -134,32 +212,32 @@ uint32_t flyout_edge()
     }
 }
 
-bool send_flyout_edge()
+void post_flyout_edge(std::function<void(bool)> done)
 {
     IpcFlyoutEdge fe;
     fe.edge        = flyout_edge();
     fe.ownCalendar = ui::Cfg::useOwnCalendar() ? 1u : 0u;
-    return send(IpcKind::FlyoutEdge, &fe, sizeof fe);
+    post_record(IpcKind::FlyoutEdge, &fe, sizeof fe, std::move(done));
 }
 
 // Which of winzee's keyboard shortcuts winzee.dll takes from Windows (the
 // settings' Shortcuts page): those off are left to Windows.
-bool send_shortcuts()
+void post_shortcuts(std::function<void(bool)> done)
 {
     IpcShortcuts s;
     s.on = (ui::Cfg::keyWinOpensAppsMenu() ? kIpcKeyWinAlone : 0u) |
            (ui::Cfg::keyCtrlEscOpensAppsMenu() ? kIpcKeyCtrlEsc : 0u) |
            (ui::Cfg::keyWinDigits() ? kIpcKeyWinDigits : 0u) | (ui::Cfg::keyWinT() ? kIpcKeyWinT : 0u) |
            (ui::Cfg::keyWinB() ? kIpcKeyWinB : 0u);
-    return send(IpcKind::Shortcuts, &s, sizeof s);
+    post_record(IpcKind::Shortcuts, &s, sizeof s, std::move(done));
 }
 
 // The bars docked, as they are now: Windows' taskbar is hidden by it.
-bool send_bars()
+void post_bars(std::function<void(bool)> done)
 {
     IpcBarsUp up;
     up.bars = (uint32_t)g_bars;
-    return send(IpcKind::BarsUp, &up, sizeof up);
+    post_record(IpcKind::BarsUp, &up, sizeof up, std::move(done));
 }
 
 // What winzee.dll keeps of the shell's state, each told as it is now. One
@@ -172,47 +250,65 @@ constexpr unsigned kTellShortcuts = 2;
 constexpr unsigned kTellBars      = 4;
 constexpr int      kTellTries     = 10;
 constexpr int      kTellRetryMs   = 1000;
-unsigned           g_tell_owed    = 0;
+unsigned           g_tell_owed    = 0;       // what is still to tell
+bool               g_tell_busy    = false;   // one of them is on its way (the sender has it)
 int                g_tell_tries   = 0;
-bool               g_tell_due     = false;
+bool               g_tell_due     = false;   // a retry is waiting
+
+// The next of what is owed, sent: the edge before the bars (the DLL sets the
+// flyouts' edge as it hides Windows' taskbar), one at a time -- each read as
+// it is when its turn comes, so a setting changed while an older value was
+// on its way is told again after it. One that failed leaves the rest for the
+// retry too, not each waiting out its own timeout.
+void tell_next()
+{
+    if (g_tell_busy || !g_tell_owed)
+        return;
+    if (!dll_window())
+    {
+        g_tell_owed = 0;   // nobody to tell: a new winzee.dll's Hello tells all of it
+        return;
+    }
+    const unsigned bit = (g_tell_owed & kTellEdge) ? kTellEdge : (g_tell_owed & kTellShortcuts) ? kTellShortcuts : kTellBars;
+    g_tell_owed &= ~bit;
+    g_tell_busy = true;
+    auto done   = [bit](bool ok) {
+        g_tell_busy = false;
+        if (ok)
+        {
+            if (!g_tell_owed)
+                g_tell_tries = 0;
+            tell_next();
+            return;
+        }
+        g_tell_owed |= bit;
+        if (g_tell_due)
+            return;
+        if (++g_tell_tries > kTellTries)
+        {
+            dil::log_warning("winzee", "link: winzee.dll did not take the shell's state %d times (0x%X owed): told with the "
+                                       "next change or Hello", kTellTries, g_tell_owed);
+            g_tell_tries = 0;
+            return;
+        }
+        g_tell_due = true;
+        dil::after(kTellRetryMs, [] {
+            g_tell_due = false;
+            tell_next();
+        });
+    };
+    if (bit == kTellEdge)
+        post_flyout_edge(done);
+    else if (bit == kTellShortcuts)
+        post_shortcuts(done);
+    else
+        post_bars(done);
+}
 
 void tell(unsigned what)
 {
-    what |= g_tell_owed;
-    g_tell_owed = 0;
-    if (!dll_window())
-        return;   // nobody to tell: a new winzee.dll's Hello tells all of it
-    // The edge before the bars: the DLL sets the flyouts' edge as it hides
-    // Windows' taskbar. One that failed leaves the rest for later too, not
-    // each waiting out its own timeout on the frame thread.
-    struct { unsigned bit; bool (*send)(); } const all[] = {
-        { kTellEdge, &send_flyout_edge }, { kTellShortcuts, &send_shortcuts }, { kTellBars, &send_bars } };
-    for (const auto& a : all)
-        if ((what & a.bit) && a.send())
-            what &= ~a.bit;
-        else if (what & a.bit)
-            break;
-    if (!what)
-    {
-        g_tell_tries = 0;
-        return;
-    }
-    g_tell_owed = what;
-    if (g_tell_due)
-        return;
-    if (++g_tell_tries > kTellTries)
-    {
-        dil::log_warning("winzee", "link: winzee.dll did not take the shell's state %d times (0x%X owed): told with the "
-                                   "next change or Hello", kTellTries, what);
-        g_tell_tries = 0;
-        return;
-    }
-    g_tell_due = true;
-    dil::after(kTellRetryMs, [] {
-        g_tell_due = false;
-        if (g_tell_owed)
-            tell(0);
-    });
+    g_tell_owed |= what;
+    tell_next();
 }
 
 // A Hello whose send failed (winzee.dll's link thread busy past the send's
@@ -224,6 +320,7 @@ constexpr int kHelloTries   = 10;
 constexpr int kHelloRetryMs = 1000;
 int           g_hello_tries = 0;
 bool          g_hello_due   = false;
+bool          g_hello_busy  = false;   // one is on its way
 
 void hello();
 
@@ -253,15 +350,21 @@ void hello_again()
 
 void hello()
 {
+    if (g_hello_busy)
+        return;   // one is on its way: its answer decides
     IpcHello h;
-    h.pid = ::GetCurrentProcessId();
-    if (!send(IpcKind::Hello, &h, sizeof h))
-    {
-        hello_again();
-        return;
-    }
-    g_hello_tries = 0;
-    tell(kTellEdge | kTellShortcuts | (g_bars > 0 ? kTellBars : 0u));
+    h.pid        = ::GetCurrentProcessId();
+    g_hello_busy = true;
+    post_record(IpcKind::Hello, &h, sizeof h, [](bool ok) {
+        g_hello_busy = false;
+        if (!ok)
+        {
+            hello_again();
+            return;
+        }
+        g_hello_tries = 0;
+        tell(kTellEdge | kTellShortcuts | (g_bars > 0 ? kTellBars : 0u));
+    });
 }
 
 // Windows' taskbar hidden or shown again. The work areas are Explorer's either
@@ -272,11 +375,16 @@ void hello()
 // areas silently, as they dock -- made two owners of them: after a wake
 // Explorer's strip came back with no broadcast, nothing docked,
 // and it stayed until the shell restarted (tools/workarea_after_wake.md).
-// It is kept for WINZEE_WORKAREA_FIX=1 only (no winzee.dll, by hand).
+// It is kept for WINZEE_WORKAREA_FIX=1 only (no winzee.dll, by hand), set
+// once in start(): nothing here follows the taskbar's state any more, which
+// is only said in the log.
 void taskbar_hidden(bool hidden)
 {
+    static int said = -1;   // not at every Welcome that says the same
+    if (said == (hidden ? 1 : 0))
+        return;
+    said = hidden ? 1 : 0;
     dil::log_info("winzee", "link: Windows' taskbar %s", hidden ? "hidden" : "shown");
-    dil::desktop::win32::set_appbar_work_area_fix(g_env_fix);
 }
 
 // On the frame thread, after the WM_COPYDATA returned (an answer sent from
@@ -456,6 +564,13 @@ void start()
         dil::log_warning("winzee", "link: no link window (%lu)", ::GetLastError());
         return;
     }
+    // The sender (above): for the shell's life. Without it (no event, no
+    // thread) every post_record answers "not sent", and the shell runs as it
+    // does with no winzee.dll.
+    g_out_wake = ::CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_sender_up = g_out_wake && work::run("link: sender", &sender, work::Lasting);
+    if (!g_sender_up)
+        dil::log_warning("winzee", "link: no sender thread: nothing is told to winzee.dll");
     settings::on_change([](const std::string& key) {
         if (key.empty() || key == "position" || key == "useOwnCalendar")
             tell(kTellEdge);
@@ -481,65 +596,142 @@ bool bye(bool relaunch)
 {
     IpcBye b;
     b.relaunch = relaunch ? 1u : 0u;
-    return send(IpcKind::Bye, &b, sizeof b);
+    // On this thread, waited for: the shell ends right after, and what the
+    // answer says decides who starts the next one (app.cpp end).
+    return send_now(dll_window(), IpcKind::Bye, &b, sizeof b);
 }
 
 bool connected() { return g_connected; }
 
+namespace {
+
+// A table of places (the task buttons', the tray icons'): always the whole of
+// it, so only the newest matters. One is on its way at most; a newer one
+// that comes meanwhile takes the place of any still waiting and goes after
+// it -- a drag that moved the buttons sixty times a second queued sixty
+// tables before. One that did not reach winzee.dll is sent again a while
+// later, as it is then: it answered minimizes and icon places from stale ones.
+struct Table
+{
+    IpcKind           kind{};
+    std::vector<BYTE> latest;          // the newest table asked for
+    bool              waiting = false; // `latest` has not gone yet
+    bool              busy    = false; // one is with the sender
+    bool              due     = false; // a retry is waiting
+};
+Table g_task_table{ IpcKind::TaskRects };
+Table g_tray_table{ IpcKind::TrayRects };
+
+void send_table(Table& t)
+{
+    if (t.busy || !t.waiting)
+        return;
+    if (!g_connected || !dll_window())
+    {
+        t.waiting = false;   // nobody to tell: the next Welcome asks for them
+        return;
+    }
+    t.waiting = false;
+    t.busy    = true;
+    Table* table = &t;   // one of the two above: it outlives the answer
+    post_record(t.kind, t.latest.data(), (uint32_t)t.latest.size(), [table](bool ok) {
+        table->busy = false;
+        if (ok || table->waiting)
+        {
+            send_table(*table);   // a newer one came meanwhile (or nothing: done)
+            return;
+        }
+        // Not reached: again a while later, the same table (or a newer one).
+        table->waiting = true;
+        if (table->due)
+            return;
+        table->due = true;
+        dil::after(1000, [table] {
+            table->due = false;
+            send_table(*table);
+        });
+    });
+}
+
+void put_table(Table& t, const void* rects, uint32_t size)
+{
+    t.latest.assign(static_cast<const BYTE*>(rects), static_cast<const BYTE*>(rects) + size);
+    t.waiting = true;
+    send_table(t);
+}
+
+} // namespace
+
 bool send_task_rects(const IpcTaskRects& rects)
 {
-    if (!g_connected || !dll_window())
-        return true;   // nobody to tell: the next Welcome asks for them
-    const uint32_t size = (uint32_t)(offsetof(IpcTaskRects, rects) + rects.count * sizeof(IpcTaskRect));
-    return send(IpcKind::TaskRects, &rects, size);
+    // Only the rows in use: the count and that many rects.
+    put_table(g_task_table, &rects, (uint32_t)(offsetof(IpcTaskRects, rects) + rects.count * sizeof(IpcTaskRect)));
+    return true;
 }
 
 bool send_tray_rects(const IpcTrayRects& rects)
 {
-    if (!g_connected || !dll_window())
-        return true;
-    // Only the rows in use: the count and that many rects.
-    const uint32_t size = (uint32_t)(offsetof(IpcTrayRects, rects) + rects.count * sizeof(IpcTrayRect));
-    return send(IpcKind::TrayRects, &rects, size);
+    put_table(g_tray_table, &rects, (uint32_t)(offsetof(IpcTrayRects, rects) + rects.count * sizeof(IpcTrayRect)));
+    return true;
 }
 
-void pass_win_key(uint32_t vk)
+void pass_win_key(uint32_t vk, std::function<void()> then)
 {
     if (!g_connected)
+    {
+        if (then)
+            then();
         return;
+    }
     IpcPassWinKey pass;
     pass.vk = vk;
-    send(IpcKind::PassWinKey, &pass, sizeof pass);
+    // Whether it got there or not, the key follows: as before, when the send
+    // was made (and waited for) just ahead of the key.
+    post_record(IpcKind::PassWinKey, &pass, sizeof pass, [then = std::move(then)](bool) {
+        if (then)
+            then();
+    });
 }
 
 namespace {
-// Windows gone that winzee.dll was not told of (the send failed: Explorer's
-// link thread busy or hung): told again a while later. Lost before, the
-// DLL kept their icons and records until the next Welcome.
+// Windows gone that winzee.dll is still to be told of, in order: one at a
+// time through the sender; one that did not reach it (Explorer's link thread
+// busy or hung) is told again a while later. Lost before, the DLL kept their
+// icons and records until the next Welcome.
 std::vector<uint32_t> g_gone_owed;
+bool                  g_gone_busy      = false;
 bool                  g_gone_retry_due = false;
 
-void retry_gone()
+void tell_gone()
 {
-    g_gone_retry_due = false;
+    if (g_gone_busy || g_gone_owed.empty())
+        return;
     if (!g_connected)
     {
         g_gone_owed.clear();   // the next Welcome's snapshot drops the dead itself
         return;
     }
-    while (!g_gone_owed.empty())
-    {
-        IpcWindowGone gone;
-        gone.hwnd = g_gone_owed.front();
-        if (!send(IpcKind::WindowGone, &gone, sizeof gone))
-            break;
-        g_gone_owed.erase(g_gone_owed.begin());
-    }
-    if (!g_gone_owed.empty() && !g_gone_retry_due)
-    {
+    IpcWindowGone gone;
+    gone.hwnd   = g_gone_owed.front();
+    g_gone_busy = true;
+    post_record(IpcKind::WindowGone, &gone, sizeof gone, [hwnd = gone.hwnd](bool ok) {
+        g_gone_busy = false;
+        if (ok)
+        {
+            // (Still the first: only this answer takes one off.)
+            if (!g_gone_owed.empty() && g_gone_owed.front() == hwnd)
+                g_gone_owed.erase(g_gone_owed.begin());
+            tell_gone();
+            return;
+        }
+        if (g_gone_retry_due)
+            return;
         g_gone_retry_due = true;
-        dil::after(500, &retry_gone);
-    }
+        dil::after(500, [] {
+            g_gone_retry_due = false;
+            tell_gone();
+        });
+    });
 }
 } // namespace
 
@@ -552,15 +744,14 @@ void window_gone(uint32_t hwnd)
     if (std::find(g_gone_owed.begin(), g_gone_owed.end(), hwnd) != g_gone_owed.end())
         return;
     g_gone_owed.push_back(hwnd);
-    if (!g_gone_retry_due)
-        retry_gone();   // at once, unless earlier ones wait their turn
+    tell_gone();   // at once, unless earlier ones wait their turn
 }
 
-bool open_folder(const std::wstring& path, HMONITOR on)
+bool open_folder(const std::wstring& path, HMONITOR on, std::function<void()> not_taken)
 {
     IpcOpenFolder rec;
     // The record's own size (ipc.h), not a copy of it here.
-    if (!g_connected || path.empty() || path.size() >= _countof(rec.path))
+    if (!g_connected || !g_sender_up || !dll_window() || path.empty() || path.size() >= _countof(rec.path))
         return false;
     wcsncpy_s(rec.path, path.c_str(), _TRUNCATE);
     // The monitor it should open on: the DLL makes the folder window there.
@@ -582,7 +773,11 @@ bool open_folder(const std::wstring& path, HMONITOR on)
     // Explorer alone, known from its Welcome (watch_explorer): ASFW_ANY let
     // any process take the foreground with this click's right.
     ::AllowSetForegroundWindow(g_explorerPid ? g_explorerPid : ASFW_ANY);
-    return send(IpcKind::OpenFolder, &rec, sizeof rec);
+    post_record(IpcKind::OpenFolder, &rec, sizeof rec, [not_taken = std::move(not_taken)](bool ok) {
+        if (!ok && not_taken)
+            not_taken();
+    });
+    return true;
 }
 
 } // namespace link

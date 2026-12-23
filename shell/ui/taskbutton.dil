@@ -13,6 +13,7 @@ native {
 }
 
 import "globals.dil"
+import "barmenu.dil"
 import "api_tasks.dil"
 import "stackitem.dil"
 import "progressfill.dil"
@@ -167,8 +168,7 @@ TaskButton : Item {
     // stack's first window.
     function openWindowMenu() {
         if (btn.rep) {
-            // Beside a vertical bar, out from a horizontal one.
-            if (Cfg.vertical) { stackMenuOwn.popup(0, 0) } else { stackMenuOwn.open() }
+            stackMenuOwn.openOut()
             return
         }
         winMenu.show(btn.key, btn.stack > 0 ? btn.key : "")
@@ -234,7 +234,11 @@ TaskButton : Item {
         return (btn.vertical ? btn.y + btn.height / 2 : btn.x + btn.width / 2) + btn.offset
     }
 
-    // The face drawn inside the clickable height.
+    // The face drawn inside the clickable strip: `inset` in from the bar's
+    // two edges -- across the bar, whichever way it lies. (It was always taken
+    // off the top and bottom: on a left or right bar the faces ran from edge
+    // to edge of the bar, where the pins beside them are inset, and stood
+    // 4 px further apart along it than the gap set.)
     property real inset: 2
 
     // Below this width only the icon is shown, centred.
@@ -246,10 +250,10 @@ TaskButton : Item {
     // the hover colour, a 1 px outline round each.
     Rectangle {
         id: face
-        x: btn.vertical ? 0 : btn.offset
-        y: btn.inset + (btn.vertical ? btn.offset : 0)
-        width: btn.width
-        height: btn.height - 2 * btn.inset
+        x: btn.vertical ? btn.inset : btn.offset
+        y: btn.vertical ? btn.offset : btn.inset
+        width: btn.vertical ? btn.width - 2 * btn.inset : btn.width
+        height: btn.vertical ? btn.height : btn.height - 2 * btn.inset
         // Corner radius: Default (-1) is the theme's own.
         radius: (Cfg.buttonOutlineRadius.value < 0 ? Theme.controlRadius : Cfg.buttonOutlineRadius.value)
         // The window in front wins over hover, a hovered one a shade off the
@@ -486,13 +490,8 @@ TaskButton : Item {
 
     // A stack button's own menu (the user's order): it stands for
     // no one window -- each window's menu is its column entry's right click.
-    Menu {
+    BarMenu {
         id: stackMenuOwn
-        anchorGap: Cfg.menuGap.value
-        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-        topMargin: 0
-        bottomMargin: 0
         MenuItem {
             text: dTr("Pop first")
             onTriggered: { Tasks.stackPop(btn.key, true) }
@@ -525,15 +524,10 @@ TaskButton : Item {
     // "Close all..." asked: from the same button, the question and the answer
     // as a menu -- the bar's own way of asking, no window of its own.
     function askCloseAll() {
-        if (Cfg.vertical) { closeAllAsk.popup(0, 0) } else { closeAllAsk.open() }
+        closeAllAsk.openOut()
     }
-    Menu {
+    BarMenu {
         id: closeAllAsk
-        anchorGap: Cfg.menuGap.value
-        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-        topMargin: 0
-        bottomMargin: 0
         MenuItem {
             enabled: false
             text: dTr("Close the stack's %1 windows?").arg(btn.stackCount)

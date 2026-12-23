@@ -49,6 +49,7 @@ dil_app(
         src/log_file.cpp
         src/clock.cpp
         src/win_keys.cpp
+        src/work.cpp
         src/end_task_setting.cpp
         src/network.cpp
         src/engine/win_icons.cpp
@@ -78,6 +79,10 @@ dil_app(
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/stackitem.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/progressfill.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/windowmenu.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/barmenu.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/jumpitems.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/powermenu.dil
+              ${CMAKE_CURRENT_SOURCE_DIR}/ui/pinmenu.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/traybutton.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/appsmenu.dil
               ${CMAKE_CURRENT_SOURCE_DIR}/ui/settings.dil

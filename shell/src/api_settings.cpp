@@ -30,6 +30,8 @@ public:
     int parseTenths(const std::string& text) const override { return wz::settings_ui::parse_tenths(text); }
     void exportSettings() override { wz::backup::export_ask(); }
     void importSettings() override { wz::backup::import_ask(); }
+    void importConfirmed() override { wz::backup::import_confirmed(); }
+    void importCanceled() override { wz::backup::import_canceled(); }
     std::string version() const override { return wz::settings_ui::version(); }
     std::string thirdPartyNotices() const override { return wz::settings_ui::third_party_notices(); }
     std::string trText(const std::string& source) const override { return wz::tr(source.c_str()); }

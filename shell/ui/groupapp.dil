@@ -6,6 +6,8 @@
 // GroupAppTile instead of the rows; both open the same GroupAppMenu.
 
 import "globals.dil"
+import "barmenu.dil"
+import "jumpitems.dil"
 import "api_jumps.dil"
 import "api_pins.dil"
 
@@ -29,32 +31,10 @@ GroupAppMenu : Menu {
         appMenu.jumps = Jumps.forPath(appMenu.path)
     }
 
-    MenuItem {
-        visible: appMenu.jumps.rows.length > 0
-        enabled: false
-        text: appMenu.jumps.heading
-        font.weight: Font.DemiBold
-    }
+    JumpHeading { jumps: appMenu.jumps }
     Instantiator {
         model: appMenu.jumps.rows.length
-        delegate: MenuItem {
-            id: groupJump
-            // A later section's heading: bold, a line above it (it read
-            // as one more greyed-out entry).
-            readonly property bool head: appMenu.jumps.rows[index].isHeading
-            text: appMenu.jumps.rows[index].name
-            enabled: !groupJump.head
-            font.weight: groupJump.head ? Font.DemiBold : 0
-            onTriggered: { Jumps.open(appMenu.jumps.rows[index], appMenu.screenName) }
-            Rectangle {
-                visible: groupJump.head
-                x: 8
-                y: 0
-                width: parent.width - 16
-                height: 1
-                color: Theme.outlineVariant
-            }
-        }
+        delegate: JumpItem { row: appMenu.jumps.rows[index]; screenName: appMenu.screenName }
     }
     MenuSeparator { visible: appMenu.jumps.rows.length > 0 }
     MenuItem {
@@ -324,5 +304,137 @@ GroupAppTile : Item {
         screenName: tile.screenName
         groupRef: tile.groupRef
         childAt: tile.childAt
+    }
+}
+
+// A pinned group's popup: its apps (winzoo's folder popup), a row each with
+// its name -- or, the group set to show icons only (its Options), a grid of
+// tiles the bar's pin size. One popup for a group's pin on the bar and for a
+// group behind the bar's "more" button (bar.dil), which showed a plain list
+// of names before: no grid, no menu of an app's own, no reordering.
+//
+// What it shows is given by whoever opens it (the group's apps as its row
+// has them). An app dragged to another place names the group as it is *now*
+// (`liveAt`, `liveToken`: the popup stays up over several drags, each
+// changing the group's token), every other pick as the popup opened
+// (`groupRef`). `reordered` says a drag changed the group: an opener that
+// holds a copy of its apps reads them again.
+GroupMenu : BarMenu {
+    id: gm
+
+    // The bar's monitor (Screen.name).
+    property string screenName: ""
+    property PinRef groupRef: PinRef { at: -1 }
+    property int    liveAt: -1
+    property string liveToken: ""
+    // The group's apps: their paths, names and icons, place by place.
+    property list<string> paths: []
+    property list<string> names: []
+    property list<string> icons: []
+    // The group's own options: icons only, in a grid `columns` across (no
+    // more than it has apps).
+    property bool iconsOnly: false
+    property int  columns: 4
+    readonly property int gridCols: Math.max(1, Math.min(gm.columns, gm.paths.length))
+    // A tile's side: the bar's pin size.
+    property real pinSize: 36
+
+    signal reordered()
+
+    // An app being dragged, and the place it would take.
+    property int dragFrom: -1
+    property int dragTo: -1
+    function endDrag() {
+        gm.dragFrom = -1
+        gm.dragTo = -1
+    }
+    // The group's apps changed while one is dragged: the places told are
+    // another list's.
+    property int childCount: gm.paths.length
+    onChildCountChanged: { gm.endDrag() }
+    onClosed: { gm.endDrag() }
+
+    // How far the row at `i` (`rowH` high) steps aside for the one dragged.
+    function rowShift(i: int, rowH: real) -> real {
+        let from = gm.dragFrom, to = gm.dragTo
+        if (from < 0 || to < 0 || i == from) { return 0 }
+        if (to > from && i > from && i <= to) { return -rowH }
+        if (to < from && i >= to && i < from) { return rowH }
+        return 0
+    }
+    // Where the tile at `i` is drawn while another is dragged in the grid:
+    // its own place, or one along for the one dragged.
+    function tilePlace(i: int) -> int {
+        let from = gm.dragFrom, to = gm.dragTo
+        if (from < 0 || to < 0 || i == from) { return i }
+        if (to > from && i > from && i <= to) { return i - 1 }
+        if (to < from && i >= to && i < from) { return i + 1 }
+        return i
+    }
+    function drop(from: int, to: int) {
+        gm.endDrag()
+        if (to == from || from < 0 || from >= gm.paths.length) { return }
+        Pins.moveInGroup(PinRef { screen: gm.screenName, at: gm.liveAt, token: gm.liveToken },
+                         ChildRef { at: from, path: gm.paths[from] }, to)
+        gm.reordered()
+    }
+
+    // Icons only: as wide as its grid (a Menu is at least menuWidth, the
+    // theme's, which left a 4-column grid in a far wider card).
+    menuWidth: gm.iconsOnly
+        ? gm.gridCols * gm.pinSize + (gm.gridCols - 1) * Cfg.pinnedSpacing.value + gm.leftPadding + gm.rightPadding
+        : Theme.menuWidth
+
+    Instantiator {
+        // Its names shown: a row each, with the app's own menu on a right
+        // click (GroupAppRow: beside the row, this popup staying up).
+        model: gm.iconsOnly ? 0 : gm.paths.length
+        delegate: GroupAppRow {
+            text: index < gm.names.length ? gm.names[index] : ""
+            icon.source: index < gm.icons.length ? gm.icons[index] : ""
+            path: index < gm.paths.length ? gm.paths[index] : ""
+            screenName: gm.screenName
+            groupRef: gm.groupRef
+            childAt: index
+            // Dragged to reorder the group: the rows between step aside a
+            // row's height.
+            count: gm.paths.length
+            shift: gm.rowShift(index, height)
+            onDragMoved: (to) => {
+                gm.dragFrom = index
+                gm.dragTo = to
+            }
+            onDragCanceled: { gm.endDrag() }
+            onDropped: (to) => { gm.drop(index, to) }
+            onUsed: { gm.close() }
+        }
+    }
+    // Icons only: a grid of tiles, `columns` across, spaced as the bar's pins.
+    Grid {
+        visible: gm.iconsOnly
+        columns: gm.gridCols
+        spacing: Cfg.pinnedSpacing.value
+        Repeater {
+            model: gm.iconsOnly ? gm.paths.length : 0
+            delegate: GroupAppTile {
+                name: index < gm.names.length ? gm.names[index] : ""
+                icon: index < gm.icons.length ? gm.icons[index] : ""
+                path: index < gm.paths.length ? gm.paths[index] : ""
+                screenName: gm.screenName
+                groupRef: gm.groupRef
+                childAt: index
+                count: gm.paths.length
+                cols: gm.gridCols
+                size: gm.pinSize
+                place: gm.tilePlace(index)
+                onDragMoved: (to) => {
+                    gm.dragFrom = index
+                    gm.dragTo = to
+                }
+                onDragCanceled: { gm.endDrag() }
+                onDropped: (to) => { gm.drop(index, to) }
+                onUsed: { gm.close() }
+            }
+        }
     }
 }

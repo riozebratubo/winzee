@@ -1,5 +1,8 @@
 // The shell's half of the link with winzee.dll in Explorer
-// (include/winzee/ipc.h). Frame thread only.
+// (include/winzee/ipc.h). Frame thread only -- its calls and what they hand
+// back. The records themselves go to winzee.dll from a thread of the link's
+// own (link.cpp's sender): a send waits for winzee.dll's answer, up to 2 s,
+// and the frame thread never does. Only bye(), the shell's last word, waits.
 //
 // The shell says Hello when it starts and again whenever a new winzee.dll
 // says DllHello (Explorer restarted; the shell outlives it). Once its bars are
@@ -9,6 +12,7 @@
 // breaks.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "winzee/ipc.h"
@@ -31,24 +35,29 @@ bool bye(bool relaunch);
 // Whether winzee.dll answered (a Welcome came).
 bool connected();
 // A new folder window opened by winzee.dll inside the shell's Explorer (a
-// folder path or a shell name), even if one already shows that folder. False when there is no DLL to ask: the caller starts
-// explorer.exe itself. With `on`, the window is made on that monitor (the
-// DLL places it as Explorer makes it: IpcOpenFolder's place).
-bool open_folder(const std::wstring& path, HMONITOR on = nullptr);
+// folder path or a shell name), even if one already shows that folder. With
+// `on`, the window is made on that monitor (the DLL places it as Explorer
+// makes it: IpcOpenFolder's place). False when there is no DLL to ask: the
+// caller starts explorer.exe itself. True: asked -- and should the record
+// not reach winzee.dll after all, `not_taken` is called (frame thread), for
+// the caller to open it its own way then.
+bool open_folder(const std::wstring& path, HMONITOR on = nullptr, std::function<void()> not_taken = {});
 // A window was destroyed that winzee.dll keeps a tray icon or a task record
 // of (or was found dead under the pointer): the DLL forgets them.
 void window_gone(uint32_t hwnd);
 // A Win shortcut the shell is about to send (SendInput) is meant for
 // Windows itself, not winzee's bar: winzee.dll lets the next one through
 // (IpcPassWinKey). Win+N for Windows' Notification Center, while winzee's
-// own calendar has the key.
-void pass_win_key(uint32_t vk);
+// own calendar has the key. `then` types the key: called (frame thread) once
+// the record has gone -- or at once, with no winzee.dll to tell.
+void pass_win_key(uint32_t vk, std::function<void()> then);
 // Where the bar shows the tray icons (IpcTrayRects), for winzee.dll's
-// Shell_NotifyIconGetRect answers. False when the DLL is there and the
-// record did not reach it (busy or hung): the caller sends it again later.
+// Shell_NotifyIconGetRect answers: the whole table, the newest replacing any
+// not sent yet. One that does not reach the DLL is sent again by the link
+// itself; the answer is always true (kept for its callers' sake).
 bool send_tray_rects(const IpcTrayRects& rects);
 // Where the bar shows each window's button (IpcTaskRects), for
-// HSHELL_GETMINRECT. False as send_tray_rects.
+// HSHELL_GETMINRECT. As send_tray_rects.
 bool send_task_rects(const IpcTaskRects& rects);
 
 } // namespace link

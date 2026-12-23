@@ -12,6 +12,8 @@ native {
 }
 
 import "globals.dil"
+import "barmenu.dil"
+import "jumpitems.dil"
 import "api_jumps.dil"
 import "api_tasks.dil"
 import "api_pins.dil"
@@ -22,9 +24,6 @@ WindowMenu : Item {
 
     // The bar's monitor (Screen.name), for Pin / Unpin.
     property string screen: ""
-    // Beside a vertical bar (left or right), out from a horizontal one.
-    property bool sideways: Cfg.vertical
-
     // What the menu is for, as show() read it.
     property string key: ""
     property string stackKey: ""
@@ -50,47 +49,15 @@ WindowMenu : Item {
         // "End task": Windows offers it (its For developers setting) and the
         // window's process could be held for it (src/tasks.h).
         wm.endTarget = Tasks.endTaskTarget(k)
-        if (wm.sideways) { menu.popup(0, 0) } else { menu.open() }
+        menu.openOut()
     }
 
-    Menu {
+    BarMenu {
         id: menu
-        // Out from the bar (below a top bar, above a bottom one), Cfg.menuGap.value
-        // away: the button is the bar's whole height.
-        anchorGap: Cfg.menuGap.value
-        // Beside a vertical bar: kept this far from it.
-        leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-        rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
-        // The room a menu has is the work area, which ends at the bar: no
-        // margin from that edge, only the gap.
-        topMargin: 0
-        bottomMargin: 0
-        MenuItem {
-            visible: wm.jumps.rows.length > 0
-            enabled: false
-            text: wm.jumps.heading
-            font.weight: Font.DemiBold
-        }
+        JumpHeading { jumps: wm.jumps }
         Instantiator {
             model: wm.jumps.rows.length
-            delegate: MenuItem {
-                id: winJump
-                // A later section's heading: bold, a line above it (it read
-                // as one more greyed-out entry).
-                readonly property bool head: wm.jumps.rows[index].isHeading
-                text: wm.jumps.rows[index].name
-                enabled: !winJump.head
-                font.weight: winJump.head ? Font.DemiBold : 0
-                onTriggered: { Jumps.open(wm.jumps.rows[index], wm.screen) }
-                Rectangle {
-                    visible: winJump.head
-                    x: 8
-                    y: 0
-                    width: parent.width - 16
-                    height: 1
-                    color: Theme.outlineVariant
-                }
-            }
+            delegate: JumpItem { row: wm.jumps.rows[index]; screenName: wm.screen }
         }
         MenuSeparator { visible: wm.jumps.rows.length > 0 }
         // A stack's window: its windows spread on the bar where it was.

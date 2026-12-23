@@ -21,7 +21,6 @@ public:
     void pointerMove(const std::string& key) override { wz::tray::hover_move(key); }
     void wheel(const std::string& key, int notches) override { wz::tray::wheel(key, notches); }
     void placed(const std::string& key, const std::string& screen, double x, double y, double w, double h, double ratio) override { wz::tray::placed(key, screen, x, y, w, h, ratio); }
-    void unplaced(const std::string& key) override { wz::tray::placed_gone(key); }
     void move(const std::string& key, int to) override { wz::tray::move(key, to); }
     void hide(const std::string& key) override { wz::tray::hide(key); }
     void show(const std::string& key, int to) override { wz::tray::show(key, to); }

@@ -5,7 +5,7 @@
   "name": "Winzee",
   "id": "winzee_shell",
   "description": "Winzee shell",
-  "single_instance": true,
+  "single_instance": false,
   "min_size": [320, 240],
   "default_size": [900, 640]
 }

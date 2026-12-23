@@ -1,4 +1,5 @@
 #include "src/clock.h"
+#include "src/clock_format.h"
 
 #include "api_clock.dil.h"
 #include "globals.dil.h"
@@ -37,18 +38,14 @@ namespace clock {
 
 namespace {
 
-void replace_all(std::wstring& s, const wchar_t* token, int value, int digits)
+// A word of the region's for the date `st` ("dddd": the weekday's name),
+// by one of Windows' own date pictures.
+std::wstring date_word(const SYSTEMTIME& st, const wchar_t* picture)
 {
-    // `digits`: 4 or 2 padded with zeros; 1 as many as it has.
-    wchar_t buf[8];
-    swprintf_s(buf, digits == 4 ? L"%04d" : digits == 2 ? L"%02d" : L"%d", value);
-    const size_t len = wcslen(token), out = wcslen(buf);
-    size_t       pos = 0;
-    while ((pos = s.find(token, pos)) != std::wstring::npos)
-    {
-        s.replace(pos, len, buf);
-        pos += out;
-    }
+    wchar_t buf[80] = {};
+    if (::GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, &st, picture, buf, 80, nullptr) <= 0)
+        return {};
+    return buf;
 }
 
 // "EN-US" for a LANGID: ISO 639-1 + ISO 3166-1, upper case (winzoo's GetLangDisplayText).
@@ -85,45 +82,55 @@ std::string format(const std::string& pattern, bool is_time)
 {
     SYSTEMTIME st{};
     ::GetLocalTime(&st);
-    std::wstring s = store::widen(pattern);
-    if (is_time)
+    // No pattern (the default): as Windows writes it for this region -- its
+    // short time (hours and minutes, 12- or 24-hour as the region has it)
+    // and its short date. Winzoo's "$hh:$mm" and "$dd/$mm/$yyyy" were the
+    // defaults: 24-hour and day-first wherever the user lives.
+    if (pattern.empty())
     {
-        // $hh 24-hour; $HH and $H 12-hour (padded, or not); $ap the region's
-        // AM or PM. $HH before $H, which it holds.
-        const int h12 = st.wHour % 12 == 0 ? 12 : st.wHour % 12;
-        replace_all(s, L"$hh", st.wHour, 2);
-        replace_all(s, L"$HH", h12, 2);
-        replace_all(s, L"$H", h12, 1);
-        replace_all(s, L"$mm", st.wMinute, 2);
-        replace_all(s, L"$ss", st.wSecond, 2);
-        if (s.find(L"$ap") != std::wstring::npos)
-        {
-            wchar_t ap[16] = {};
-            if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, st.wHour < 12 ? LOCALE_S1159 : LOCALE_S2359, ap, 16) <= 0 ||
-                !ap[0])
-                wcscpy_s(ap, st.wHour < 12 ? L"AM" : L"PM");
-            for (size_t pos = 0; (pos = s.find(L"$ap", pos)) != std::wstring::npos;)
-            {
-                s.replace(pos, 3, ap);
-                pos += wcslen(ap);
-            }
-        }
+        wchar_t buf[128] = {};
+        const int n = is_time ? ::GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &st, nullptr, buf, 128)
+                              : ::GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &st, nullptr, buf, 128, nullptr);
+        if (n > 0)
+            return store::narrow(buf);
+        // Windows gave none: Winzoo's own.
+        return format(is_time ? "$hh:$mm" : "$dd/$mm/$yyyy", is_time);
     }
-    else
+    ClockTime t;
+    t.year   = st.wYear;
+    t.month  = st.wMonth;
+    t.day    = st.wDay;
+    t.hour   = st.wHour;
+    t.minute = st.wMinute;
+    t.second = st.wSecond;
+    // The region's words, read only for a pattern that shows one.
+    ClockNames n;
+    if (is_time && pattern.find("$ap") != std::string::npos)
     {
-        replace_all(s, L"$yyyy", st.wYear, 4);   // before $yy
-        replace_all(s, L"$yy", st.wYear % 100, 2);
-        replace_all(s, L"$dd", st.wDay, 2);
-        replace_all(s, L"$mm", st.wMonth, 2);
+        wchar_t ap[16] = {};
+        if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_S1159, ap, 16) > 0 && ap[0])
+            n.am = ap;
+        if (::GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_S2359, ap, 16) > 0 && ap[0])
+            n.pm = ap;
     }
-    return store::narrow(s);
+    if (!is_time && pattern.find("$ddd") != std::string::npos)
+    {
+        n.weekday       = date_word(st, L"dddd");
+        n.weekday_short = date_word(st, L"ddd");
+    }
+    if (!is_time && pattern.find("$mmm") != std::string::npos)
+    {
+        n.month       = date_word(st, L"MMMM");
+        n.month_short = date_word(st, L"MMM");
+    }
+    return store::narrow(format_clock(store::widen(pattern), is_time, t, n));
 }
 
 int ms_to_next_tick(const std::string& pattern, bool seconds)
 {
     SYSTEMTIME st{};
     ::GetLocalTime(&st);
-    const bool by_second = seconds || pattern.find("$ss") != std::string::npos;
+    const bool by_second = seconds || shows_seconds(pattern);
     const int  left      = by_second ? 1000 - (int)st.wMilliseconds
                                      : (60 - (int)st.wSecond) * 1000 - (int)st.wMilliseconds;
     return std::max(left, 1) + 5;
@@ -190,10 +197,12 @@ std::string language()
 
 // Win+N for Windows itself: winzee.dll, which takes Explorer's Win+N hot key
 // for winzee's own calendar, is told first that this one is not for it.
+// The key is typed only once that has been said (or could not be): the
+// record goes from the link's own thread now, and a key sent ahead of it was
+// taken for winzee's calendar.
 void open_calendar()
 {
-    link::pass_win_key('N');
-    win_plus('N');
+    link::pass_win_key('N', [] { win_plus('N'); });
 }
 void open_notifications() { open_calendar(); }
 

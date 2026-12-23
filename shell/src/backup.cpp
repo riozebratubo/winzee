@@ -1,5 +1,7 @@
 #include "src/backup.h"
+#include "src/work.h"
 #include "src/backup_json.h"
+#include "src/backup_summary.h"
 #include "src/tr.h"
 
 #include "src/end_task_setting.h"
@@ -126,7 +128,7 @@ void ask(bool save, std::function<void(const std::wstring&)> then)
     const std::wstring kind  = store::widen(tr("Winzee backup (*.json)"));
     const std::wstring every = store::widen(tr("Every file"));
     const std::wstring title = store::widen(save ? tr("Export Winzee's settings") : tr("Import Winzee's settings"));
-    std::thread([save, parent, kind, every, title, then = std::move(then)] {
+    work::run("backup: file dialog", [save, parent, kind, every, title, then = std::move(then)] {
         const HRESULT   co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring    chosen;
         IFileDialog*    dlg = nullptr;
@@ -163,7 +165,7 @@ void ask(bool save, std::function<void(const std::wstring&)> then)
         s_open = false;
         if (!chosen.empty())
             dil::post([then, chosen] { then(chosen); });
-    }).detach();
+    }, work::Lasting);
 }
 
 std::string file_name(const std::wstring& path)
@@ -520,14 +522,18 @@ std::string export_to(const std::wstring& path)
     return "";
 }
 
-std::string import_from(const std::wstring& path)
+namespace {
+
+// A backup file read and taken apart: "" when it is one (`root` is it), else
+// why not. Nothing is changed.
+std::string read_backup(const std::wstring& path, Json& root)
 {
     std::string text;
     bool        too_big = false;
     if (!read_file(path, text, too_big))
         return too_big ? tr("it is too large to be a Winzee backup") : tr("could not read the file");
     Reader r{ text };
-    Json   root = r.value();
+    root = r.value();
     // Nothing after it but spaces: two backups run together, or a backup with
     // something else after it, read as the first object alone and passed.
     r.ws();
@@ -535,7 +541,86 @@ std::string import_from(const std::wstring& path)
         r.bad = true;
     if (r.bad || root.type != Json::Obj || !root.get("winzee"))
         return tr("it is not a Winzee backup");
+    return "";
+}
 
+std::string import_backup(const Json& root);   // below
+
+// ---- The import asked before it is done (backup_summary.h)
+//
+// The file chosen is read and held, what it would do is shown in the settings
+// window (SettingsUi.importAsked), and only the user's yes
+// (import_confirmed) reads it in -- the very file's contents that were
+// shown: it is not read from the disk a second time.
+struct Pending
+{
+    bool        there = false;
+    Json        root;
+    std::string file;   // its name, for the status line
+};
+Pending g_pending;
+
+// "a, b, c and 4 more": the first few of a list.
+std::string first_few(const std::vector<std::string>& items)
+{
+    constexpr size_t kShown = 4;
+    std::string      out;
+    for (size_t i = 0; i < items.size() && i < kShown; ++i)
+        out += (i ? "\n" : "") + std::string("    ") + items[i];
+    if (items.size() > kShown)
+        out += "\n    " + tr_args("...and %1 more", { std::to_string(items.size() - kShown) });
+    return out;
+}
+
+// What the file holds, in a few lines.
+std::string summary_text(const ImportSummary& s)
+{
+    std::string out = tr_args("%1 settings; %2 apps pinned to the bars (%3 groups) and %4 to the apps menu.",
+                              { std::to_string(s.settings), std::to_string(s.bar_apps), std::to_string(s.groups),
+                                std::to_string(s.menu_apps) });
+    if (!s.explorer.empty() || s.end_task >= 0)
+    {
+        std::string what;
+        for (const auto& name : s.explorer)
+            what += (what.empty() ? "" : ", ") + name;
+        if (s.end_task >= 0)
+            what += (what.empty() ? "" : ", ") + (s.end_task ? tr("Windows' Force close on") : tr("Windows' Force close off"));
+        out += "\n" + tr_args("It also sets Winzee's Explorer options and Windows' own: %1.", { what });
+    }
+    return out;
+}
+
+// What to look at before saying yes: "" when there is nothing.
+std::string warning_text(const ImportSummary& s)
+{
+    std::string out;
+    auto        add = [&](const std::string& heading, const std::vector<std::string>& items) {
+        if (items.empty())
+            return;
+        out += (out.empty() ? "" : "\n\n") + heading + "\n" + first_few(items);
+    };
+    add(tr("Pinned apps on another computer (a network share):"), s.network);
+    add(tr("Pinned scripts, or programs that run commands:"), s.commands);
+    std::vector<std::string> named;
+    for (const auto& [name, path] : s.named)
+        named.push_back(name + "  =  " + path);
+    add(tr("Pins shown under a name the file gives them, and what each really starts:"), named);
+    return out;
+}
+
+} // namespace
+
+std::string import_from(const std::wstring& path)
+{
+    Json              root;
+    const std::string why = read_backup(path, root);
+    return why.empty() ? import_backup(root) : why;
+}
+
+namespace {
+
+std::string import_backup(const Json& root)
+{
     // Every list it replaces can be read now. One that cannot is not written
     // over either (store.cpp may_write): the import went through without it,
     // and "Imported" was said with the old pins still there. Nothing is
@@ -767,6 +852,8 @@ std::string import_from(const std::wstring& path)
     return "";
 }
 
+} // namespace
+
 void export_ask()
 {
     status("");
@@ -779,10 +866,42 @@ void export_ask()
 void import_ask()
 {
     status("");
+    g_pending = Pending{};
     ask(false, [](const std::wstring& path) {
-        std::string why = import_from(path);
-        status(why.empty() ? tr_args("Imported from %1.", { file_name(path) }) : tr_args("Not imported: %1.", { why }));
+        Pending           p;
+        const std::string why = read_backup(path, p.root);
+        if (!why.empty())
+        {
+            status(tr_args("Not imported: %1.", { why }));
+            return;
+        }
+        p.there   = true;
+        p.file    = file_name(path);
+        g_pending = std::move(p);
+        const ImportSummary s = summarize(g_pending.root);
+        if (s.has_warnings())
+            dil::log_info("winzee", "backup: %s has %zu network pin(s), %zu script or command pin(s), %zu named pin(s): "
+                                    "shown before the import", g_pending.file.c_str(), s.network.size(),
+                          s.commands.size(), s.named.size());
+        ui::SettingsUi::importAsked(g_pending.file, summary_text(s), warning_text(s));
     });
+}
+
+void import_confirmed()
+{
+    if (!g_pending.there)
+        return;   // asked twice, or nothing chosen
+    Pending p;
+    std::swap(p, g_pending);
+    const std::string why = import_backup(p.root);
+    status(why.empty() ? tr_args("Imported from %1.", { p.file }) : tr_args("Not imported: %1.", { why }));
+}
+
+void import_canceled()
+{
+    if (g_pending.there)
+        status(tr_args("Not imported: %1 was left as it is.", { g_pending.file }));
+    g_pending = Pending{};
 }
 
 } // namespace backup

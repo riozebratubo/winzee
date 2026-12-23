@@ -1489,12 +1489,6 @@ void send_places_again()
         places_changed();
 }
 
-void placed_gone(const std::string& key)
-{
-    if (g_places.erase(key))
-        places_changed();
-}
-
 // ---- The keyboard in the notification area (Win+B)
 //
 // The icons could be reached by the mouse alone. Windows'
@@ -1533,7 +1527,7 @@ POINT icon_point(const std::string& key)
     // the keyboard opened it from -- its app's menu came up at the pointer,
     // wherever that was. Its bar place only while the bar
     // shows it (as send_places): an icon moved into the overflow keeps the
-    // place it had (no button tells Tray.unplaced), and its menu opened there.
+    // place it had (a button that goes says nothing), and its menu opened there.
     const auto&  shown = g_rows->rows();
     const bool   onBar = std::any_of(shown.begin(), shown.end(), [&](const ui::TrayRow& r) { return r.key == key; });
     const Place* at    = nullptr;

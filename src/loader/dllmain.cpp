@@ -9,6 +9,7 @@
 // effect of the first CreateInstance call.
 
 #include "winzee/common.h"
+#include "winzee/ipc.h"   // kRegShellPath, kRegLaunchShell
 #include <olectl.h>
 #include <docobj.h>
 #include <cstdio>   // swprintf_s, _snprintf_s
@@ -150,6 +151,25 @@ private:
         // Kill switch.
         if (wz::ReadRegDword(wz::kRegDisabled, 0) != 0)
             return;
+
+        // Only for a user Winzee was set up for. The loader is registered for
+        // the whole machine (HKLM), the shell per user (ShellPath, written by
+        // Setup and winzee_install into that user's HKCU): in the Explorer of
+        // any other user of the PC winzee.dll went in all the same -- its
+        // hooks, its keyboard hook, a boot counted -- and then found no shell
+        // to start. Such a user gets Winzee by running Setup once. A shell
+        // run by hand (LaunchShell set to 0, for development) needs no path.
+        {
+            DWORD      size      = 0;
+            const bool has_shell = RegGetValueW(HKEY_CURRENT_USER, wz::kRegRoot, wz::kRegShellPath, RRF_RT_REG_SZ, nullptr,
+                                                nullptr, &size) == ERROR_SUCCESS &&
+                                   size > sizeof(wchar_t);
+            if (!has_shell && wz::ReadRegDword(wz::kRegLaunchShell, 1) != 0) {
+                OutputDebugStringW(L"[winzee] loader: no ShellPath for this user (Winzee is not set up for them), "
+                                   L"staying out\n");
+                return;
+            }
+        }
 
         // Only the Explorer that is the shell. Another explorer.exe -- one run
         // to open a folder, which hands it to the shell's and quits, or a

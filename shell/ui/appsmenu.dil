@@ -8,27 +8,162 @@ native {
 }
 
 import "globals.dil"
+import "powermenu.dil"
 import "searchclear.dil"
 import "api_host.dil"
 import "api_apps.dil"
+
+// A row's own menu (a right click on it, or the menu key with the keyboard
+// on it): Open, its pins, and the rest src/apps.h offers for it. show()
+// reads what the row has now and opens the menu at (x, y) of what it is
+// written in. The list's rows and the grid's tiles each wrote it out before.
+//
+// Read as it opens, never bound: a binding to AppsMenu.barPinned was not read
+// again when the bar's pins changed, and one to AppsMenu.isPinned kept saying
+// "Pin" after a pin -- its click (read afresh) then unpinned. `key` is the
+// row the menu opened for: the views reuse their delegates, and the apps'
+// list changing under an open menu (a scan, an app installed) gave the
+// delegate another row -- its picks, Uninstall among them, then acted on
+// that one.
+AppRowMenu : Menu {
+    id: rm
+
+    property string key: ""
+    property bool menuPinned: false
+    property bool canPinBar: false
+    property bool barPinned: false
+    property bool canAdmin: false
+    property bool hasLocation: false
+    property bool canUninstall: false
+    property bool hasMore: false
+
+    function show(rowKey: string, x: real, y: real) {
+        rm.key = rowKey
+        rm.menuPinned = AppsMenu.isPinned(rowKey)
+        rm.canPinBar = AppsMenu.canPinToBar(rowKey)
+        rm.barPinned = AppsMenu.barPinned(rowKey)
+        rm.canAdmin = AppsMenu.canRunAsAdmin(rowKey)
+        rm.hasLocation = AppsMenu.hasFileLocation(rowKey)
+        rm.canUninstall = AppsMenu.canUninstall(rowKey)
+        rm.hasMore = AppsMenu.hasMoreOptions(rowKey)
+        rm.popup(x, y)
+    }
+
+    MenuItem {
+        text: dTr("Open")
+        onTriggered: { AppsMenu.activate(rm.key) }
+    }
+    MenuItem {
+        text: rm.menuPinned ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
+        onTriggered: {
+            if (rm.menuPinned) { AppsMenu.unpin(rm.key) } else { AppsMenu.pin(rm.key) }
+        }
+    }
+    MenuItem {
+        visible: rm.canPinBar
+        text: rm.barPinned ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
+        onTriggered: {
+            if (rm.barPinned) { AppsMenu.unpinFromBar(rm.key) } else { AppsMenu.pinToBar(rm.key) }
+        }
+    }
+    // The rest, each only for a row that has it.
+    MenuSeparator { visible: rm.canAdmin || rm.hasLocation || rm.canUninstall || rm.hasMore }
+    MenuItem {
+        visible: rm.canAdmin
+        text: dTr("Run as administrator")
+        onTriggered: { AppsMenu.runAsAdmin(rm.key) }
+    }
+    MenuItem {
+        visible: rm.hasLocation
+        text: dTr("Open file location")
+        onTriggered: { AppsMenu.openFileLocation(rm.key) }
+    }
+    MenuItem {
+        visible: rm.canUninstall
+        text: dTr("Uninstall")
+        onTriggered: { AppsMenu.uninstall(rm.key) }
+    }
+    MenuItem {
+        visible: rm.hasMore
+        text: dTr("More options")
+        onTriggered: { AppsMenu.moreOptions(rm.key) }
+    }
+}
 
 AppsMenuWindow : Window {
     id: menu
 
     property model<AppRow> rows bind "wz::apps::rows()"
 
-    // The rest of a row's own menu, as read when it opened (readRowMenu, by
-    // the list's rows and the grid's tiles): which of Run as administrator,
-    // Open file location, Uninstall and More options the row has.
-    property bool rowCanAdmin: false
-    property bool rowHasLocation: false
-    property bool rowCanUninstall: false
-    property bool rowHasMore: false
-    function readRowMenu(key: string) {
-        menu.rowCanAdmin = AppsMenu.canRunAsAdmin(key)
-        menu.rowHasLocation = AppsMenu.hasFileLocation(key)
-        menu.rowCanUninstall = AppsMenu.canUninstall(key)
-        menu.rowHasMore = AppsMenu.hasMoreOptions(key)
+    // The menu key (or Shift+F10) with the keyboard on a row: that row opens
+    // its own menu (AppRowMenu), as a right click on it does -- the rows'
+    // menus could be reached by the mouse alone. Each press moves the count;
+    // the delegate the keyboard is on hears it.
+    property int rowMenuTick: 0
+
+    // ---- The keyboard beside the list
+    //
+    // The sidebar's buttons (Winzee's settings, Explorer, Settings, Power)
+    // and the classic layout's right column (its places, Shut down, the
+    // other power choices) were the mouse's alone. Tab (or F6) in the search
+    // box takes the keyboard to them and back: `aside` is the one it is on,
+    // outlined (-1: the keyboard is in the list); Up and Down move over the
+    // ones shown, round; Enter or Space picks; Escape goes back to the list.
+    // The search box keeps the focus throughout -- its keys are read here.
+    //
+    // Their numbers: the sidebar's 0 Winzee's settings, 1 Explorer, 2
+    // Windows' Settings, 3 Power; the classic column's 0..8 its places
+    // (placeNames), 9 Shut down, 10 the arrow beside it.
+    property int aside: -1
+    readonly property int asideCount: menu.isClassic ? 11 : (Cfg.appMenuSidebarEnabled ? 4 : 0)
+    function asideShown(k: int) -> bool {
+        if (menu.isClassic) {
+            return k < 9 ? menu.placeShown(k) : k == 9 ? Cfg.appMenuClassicShowShutDown : true
+        }
+        return k == 0 ? true : k == 1 ? Cfg.appMenuSidebarShowExplorer
+             : k == 2 ? Cfg.appMenuSidebarShowSettings : Cfg.appMenuSidebarShowPower
+    }
+    // The next one shown from `from`, `by` 1 or -1, round; -1 when none is.
+    function asideNext(from: int, by: int) -> int {
+        let n = menu.asideCount
+        let tries = 0
+        let k = from
+        while (tries < n) {
+            k = k + by
+            if (k >= n) { k = 0 }
+            if (k < 0) { k = n - 1 }
+            if (menu.asideShown(k)) { return k }
+            tries = tries + 1
+        }
+        return -1
+    }
+    function asideToggle() {
+        if (menu.aside >= 0) { menu.aside = -1 }
+        else if (menu.asideCount > 0) { menu.aside = menu.asideNext(-1, 1) }
+    }
+    function asidePick() {
+        let k = menu.aside
+        if (k < 0) { return }
+        if (menu.isClassic) {
+            if (k < 9) { AppsMenu.action(menu.placeActions[k]) }
+            else if (k == 9) { AppsMenu.action(AppsAction.ShutDown) }
+            else { menu.openClassicPower() }
+            return
+        }
+        if (k == 0) {
+            AppsMenu.close()
+            Host.openSettings()
+        } else if (k == 1) { AppsMenu.action(AppsAction.Explorer) }
+        else if (k == 2) { AppsMenu.action(AppsAction.WindowsSettings) }
+        else { menu.openSidePower() }
+    }
+    function openSidePower() {
+        menu.updatesPending = AppsMenu.updatesPending()
+        powerMenu.popup(menu.sideW, 0)
+    }
+    function openClassicPower() {
+        menu.updatesPending = AppsMenu.updatesPending()
+        classicPower.open()
     }
 
     title: "winzee apps"
@@ -96,6 +231,7 @@ AppsMenuWindow : Window {
         menu.fitSize()
         search.text = ""
         menu.sel = -1
+        menu.aside = -1
         // The list keeps its place as folders open and close (src/model_sync.h):
         // a menu opened anew starts at the top.
         list.positionViewAtIndex(0, ListView.Beginning)
@@ -172,6 +308,8 @@ AppsMenuWindow : Window {
                 height: menu.sideW
                 color: ownArea.containsMouse ? Look.menuHover : "transparent"
                 radius: Theme.controlRadius
+                border.width: menu.aside == 0 ? 2 : 0
+                border.color: Look.accent
                 Text { anchors.centerIn: parent; text: "\uE9F5"; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
                 MouseArea {
                     id: ownArea
@@ -193,6 +331,8 @@ AppsMenuWindow : Window {
                 height: menu.sideW
                 color: explorerArea.containsMouse ? Look.menuHover : "transparent"
                 radius: Theme.controlRadius
+                border.width: menu.aside == 1 ? 2 : 0
+                border.color: Look.accent
                 Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
                 // Named, as the Winzee settings button above: the icons alone
                 // left two gears to tell apart.
@@ -212,6 +352,8 @@ AppsMenuWindow : Window {
                 height: menu.sideW
                 color: settingsArea.containsMouse ? Look.menuHover : "transparent"
                 radius: Theme.controlRadius
+                border.width: menu.aside == 2 ? 2 : 0
+                border.color: Look.accent
                 Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
                 MouseArea {
                     id: settingsArea
@@ -229,6 +371,8 @@ AppsMenuWindow : Window {
                 height: menu.sideW
                 color: powerArea.containsMouse ? Look.menuHover : "transparent"
                 radius: Theme.controlRadius
+                border.width: menu.aside == 3 ? 2 : 0
+                border.color: Look.accent
                 Text { anchors.centerIn: parent; text: ""; font.family: "SegoeIcons"; font.pixelSize: 16; color: Look.text }
                 MouseArea {
                     id: powerArea
@@ -237,23 +381,13 @@ AppsMenuWindow : Window {
                     ToolTip.text: dTr("Power")
                     ToolTip.visible: !Cfg.hideTooltips && containsMouse && !powerMenu.opened
                     ToolTip.delay: Cfg.tooltipDelay.value
-                    onClicked: {
-                        menu.updatesPending = AppsMenu.updatesPending()
-                        powerMenu.popup(menu.sideW, 0)
-                    }
+                    onClicked: { menu.openSidePower() }
                 }
-                // Updates waiting for a restart (src/apps.h updates_pending):
-                // "Update and restart" and "Update and shut down" before the
-                // plain items, as Windows' Start orders them.
-                Menu {
+                // "Update and restart" and "Update and shut down" come
+                // before the plain items while updates wait (powermenu.dil).
+                PowerMenu {
                     id: powerMenu
-                    MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
-                    MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
-                    MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
-                    MenuItem { visible: menu.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
-                    MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
-                    MenuItem { visible: menu.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
-                    MenuItem { text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+                    updatesPending: menu.updatesPending
                 }
             }
         }
@@ -277,13 +411,16 @@ AppsMenuWindow : Window {
             onTextChanged: {
                 AppsMenu.search(search.text)
                 menu.sel = search.text != "" ? 0 : -1
+                menu.aside = -1   // typing is the list's
                 list.positionViewAtIndex(0, ListView.Beginning)   // a new search: its best first
                 grid.positionViewAtIndex(0, GridView.Beginning)
             }
             // Enter: the row the keyboard is on (a folder opens or closes, an
             // app starts), else the first app.
             onAccepted: {
-                if (menu.sel >= 0 && menu.sel < menu.rows.count) {
+                if (menu.aside >= 0) {
+                    menu.asidePick()
+                } else if (menu.sel >= 0 && menu.sel < menu.rows.count) {
                     // A folder of the grid, classic's "All programs" and the
                     // Back rows show another list: the keyboard on its first
                     // row (after its own Back). It stayed on the old one's
@@ -303,12 +440,37 @@ AppsMenuWindow : Window {
                 }
             }
             // In the grid, Up and Down go a row of tiles at a time.
-            Keys.onDownPressed: { menu.moveSel(menu.isGrid ? menu.gridCols : 1) }
-            Keys.onUpPressed: { menu.moveSel(menu.isGrid ? -menu.gridCols : -1) }
+            // (With the keyboard beside the list: over its buttons.)
+            Keys.onDownPressed: {
+                if (menu.aside >= 0) { menu.aside = menu.asideNext(menu.aside, 1) }
+                else { menu.moveSel(menu.isGrid ? menu.gridCols : 1) }
+            }
+            Keys.onUpPressed: {
+                if (menu.aside >= 0) { menu.aside = menu.asideNext(menu.aside, -1) }
+                else { menu.moveSel(menu.isGrid ? -menu.gridCols : -1) }
+            }
+            // The menu key or Shift+F10: the row's own menu. Tab, Shift+Tab or
+            // F6: to the buttons beside the list, and back. Space picks one
+            // of those (in the list it is typed into the search).
+            Keys.onPressed: {
+                if (key == Dil.Key_Menu || (key == Dil.Key_F10 && (modifiers & Dil.ShiftModifier) != 0)) {
+                    if (menu.aside < 0 && menu.sel >= 0 && menu.sel < menu.rows.count) {
+                        menu.rowMenuTick = menu.rowMenuTick + 1
+                    }
+                    accepted = true
+                } else if (key == Dil.Key_Tab || key == Dil.Key_Backtab || key == Dil.Key_F6) {
+                    menu.asideToggle()
+                    accepted = true
+                } else if (key == Dil.Key_Space && menu.aside >= 0) {
+                    menu.asidePick()
+                    accepted = true
+                }
+            }
             // With no search typed (the tree is shown; with one the arrows
             // move the caret): Right opens the highlighted folder, Left closes
             // it -- or, on a row inside a folder, goes to that folder.
             Keys.onRightPressed: {
+                if (menu.aside >= 0) { return }
                 if (menu.isGrid) {
                     if (search.text == "") { menu.moveSel(1) }   // the next tile
                 } else if (search.text == "" && menu.sel >= 0 && menu.sel < menu.rows.count) {
@@ -317,6 +479,7 @@ AppsMenuWindow : Window {
                 }
             }
             Keys.onLeftPressed: {
+                if (menu.aside >= 0) { return }
                 if (menu.isGrid) {
                     if (search.text == "") { menu.moveSel(-1) }   // the tile before
                 } else if (search.text == "" && menu.sel >= 0 && menu.sel < menu.rows.count) {
@@ -331,7 +494,8 @@ AppsMenuWindow : Window {
             // Escape on a search clears it, the whole menu back; in a folder
             // open in the grid, goes up; else closes.
             Keys.onEscapePressed: {
-                if (search.text != "") { search.text = "" }
+                if (menu.aside >= 0) { menu.aside = -1 }
+                else if (search.text != "") { search.text = "" }
                 else if (menu.inGridFolder()) { AppsMenu.activate("b:"); menu.sel = -1 }
                 else { AppsMenu.close() }
             }
@@ -370,22 +534,18 @@ AppsMenuWindow : Window {
                 width: list.width
                 height: Cfg.appMenuEntryHeight.value
                 color: "transparent"
-                // Whether the app is pinned to the taskbar, read as the menu
-                // opens (a binding to AppsMenu.barPinned was not read again
-                // when the bar's pins changed).
-                property bool barPinnedNow: false
-                // ...and whether it is pinned to the menu, the same way: the
-                // item's text bound to AppsMenu.isPinned kept saying "Pin" after a
-                // pin, and its click (read afresh) then unpinned.
-                property bool menuPinnedNow: false
-                // The row its menu opened for: the list reuses its delegates,
-                // and the apps' list changing under an open menu (a scan, an
-                // app installed) gave this one another row -- its picks,
-                // Uninstall among them, then acted on that one.
-                property string menuKey: ""
+                // The menu key with the keyboard on this row (menu.rowMenuTick).
+                property int askTick: menu.rowMenuTick
+                onAskTickChanged: {
+                    if (index == menu.sel && !model.folder) { rowMenu.show(model.key, 40, row.height / 2) }
+                }
 
                 // The hover: inset and rounded by the theme's control radius, as
-                // Windows 11's Start menu draws its rows.
+                // Windows 11's Start menu draws its rows. The row the keyboard
+                // is on has an accent outline besides: the two were drawn
+                // alike, and after a search the row under a resting pointer
+                // and the first result were both lit -- which one Enter
+                // starts, nothing said.
                 Rectangle {
                     visible: rowArea.containsMouse || index == menu.sel
                     x: 4
@@ -394,6 +554,8 @@ AppsMenuWindow : Window {
                     height: row.height - 2
                     radius: Theme.controlRadius
                     color: Look.menuHover
+                    border.width: index == menu.sel && menu.aside < 0 ? 1 : 0
+                    border.color: Look.accent
                 }
 
                 Image {
@@ -467,13 +629,7 @@ AppsMenuWindow : Window {
                     acceptedButtons: Dil.LeftButton | Dil.RightButton
                     onClicked: (mouse) => {
                         if (mouse.button == Dil.RightButton) {
-                            if (!model.folder) {
-                                row.menuKey = model.key
-                                row.barPinnedNow = AppsMenu.barPinned(row.menuKey)
-                                row.menuPinnedNow = AppsMenu.isPinned(row.menuKey)
-                                menu.readRowMenu(row.menuKey)
-                                rowMenu.popup(mouse.x, mouse.y)
-                            }
+                            if (!model.folder) { rowMenu.show(model.key, mouse.x, mouse.y) }
                         } else {
                             // The keyboard's row, when it is on one: this
                             // folder's (its rows come or go under it, and the
@@ -486,48 +642,7 @@ AppsMenuWindow : Window {
                         }
                     }
                 }
-                Menu {
-                    id: rowMenu
-                    MenuItem {
-                        text: dTr("Open")
-                        onTriggered: { AppsMenu.activate(row.menuKey) }
-                    }
-                    MenuItem {
-                        text: row.menuPinnedNow ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
-                        onTriggered: {
-                            if (row.menuPinnedNow) { AppsMenu.unpin(row.menuKey) } else { AppsMenu.pin(row.menuKey) }
-                        }
-                    }
-                    MenuItem {
-                        visible: AppsMenu.canPinToBar(row.menuKey)
-                        text: row.barPinnedNow ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
-                        onTriggered: {
-                            if (row.barPinnedNow) { AppsMenu.unpinFromBar(row.menuKey) } else { AppsMenu.pinToBar(row.menuKey) }
-                        }
-                    }
-                    // The rest (src/apps.h), each only for a row that has it.
-                    MenuSeparator { visible: menu.rowCanAdmin || menu.rowHasLocation || menu.rowCanUninstall || menu.rowHasMore }
-                    MenuItem {
-                        visible: menu.rowCanAdmin
-                        text: dTr("Run as administrator")
-                        onTriggered: { AppsMenu.runAsAdmin(row.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowHasLocation
-                        text: dTr("Open file location")
-                        onTriggered: { AppsMenu.openFileLocation(row.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowCanUninstall
-                        text: dTr("Uninstall")
-                        onTriggered: { AppsMenu.uninstall(row.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowHasMore
-                        text: dTr("More options")
-                        onTriggered: { AppsMenu.moreOptions(row.menuKey) }
-                    }
-                }
+                AppRowMenu { id: rowMenu }
             }
         }
 
@@ -555,6 +670,8 @@ AppsMenuWindow : Window {
                         height: visible ? 34 : 0
                         radius: Theme.controlRadius
                         color: placeArea.containsMouse ? Look.menuHover : "transparent"
+                        border.width: menu.aside == index ? 2 : 0
+                        border.color: Look.accent
                         Text {
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
@@ -590,6 +707,8 @@ AppsMenuWindow : Window {
                     height: 32
                     radius: Theme.controlRadius
                     color: shutArea.containsMouse ? Look.menuHover : Look.menuBg
+                    border.width: menu.aside == 9 ? 2 : 0
+                    border.color: Look.accent
                     Text {
                         id: shutText
                         anchors.centerIn: parent
@@ -604,6 +723,8 @@ AppsMenuWindow : Window {
                     height: 32
                     radius: Theme.controlRadius
                     color: shutMoreArea.containsMouse ? Look.menuHover : Look.menuBg
+                    border.width: menu.aside == 10 ? 2 : 0
+                    border.color: Look.accent
                     Text {
                         anchors.centerIn: parent
                         text: ""
@@ -615,20 +736,13 @@ AppsMenuWindow : Window {
                         id: shutMoreArea
                         anchors.fill: parent
                         hoverEnabled: true
-                        onClicked: {
-                            menu.updatesPending = AppsMenu.updatesPending()
-                            classicPower.open()
-                        }
+                        onClicked: { menu.openClassicPower() }
                     }
-                    Menu {
+                    // Shut down is in it only while its own button is off.
+                    PowerMenu {
                         id: classicPower
-                        MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
-                        MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
-                        MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
-                        MenuItem { visible: menu.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
-                        MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
-                        MenuItem { visible: menu.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
-                        MenuItem { visible: !Cfg.appMenuClassicShowShutDown; text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+                        updatesPending: menu.updatesPending
+                        withShutDown: !Cfg.appMenuClassicShowShutDown
                     }
                 }
             }
@@ -652,12 +766,13 @@ AppsMenuWindow : Window {
                 id: tile
                 width: menu.cellW
                 height: menu.cellH
-                // As the list's rows: read as the menu opens.
-                property bool barPinnedNow: false
-                property bool menuPinnedNow: false
-                // The tile its menu opened for (as the list's rows' menuKey).
-                property string menuKey: ""
+                // The menu key with the keyboard on this tile, as a list row's.
+                property int askTick: menu.rowMenuTick
+                onAskTickChanged: {
+                    if (index == menu.sel && !model.folder) { tileMenu.show(model.key, tile.width / 2, tile.height / 2) }
+                }
 
+                // The keyboard's tile outlined, as the list's row.
                 Rectangle {
                     visible: tileArea.containsMouse || index == menu.sel
                     x: 3
@@ -666,6 +781,8 @@ AppsMenuWindow : Window {
                     height: tile.height - 6
                     radius: Theme.controlRadius
                     color: Look.menuHover
+                    border.width: index == menu.sel && menu.aside < 0 ? 1 : 0
+                    border.color: Look.accent
                 }
 
                 Image {
@@ -712,61 +829,14 @@ AppsMenuWindow : Window {
                     acceptedButtons: Dil.LeftButton | Dil.RightButton
                     onClicked: (mouse) => {
                         if (mouse.button == Dil.RightButton) {
-                            if (!model.folder) {
-                                tile.menuKey = model.key
-                                tile.barPinnedNow = AppsMenu.barPinned(tile.menuKey)
-                                tile.menuPinnedNow = AppsMenu.isPinned(tile.menuKey)
-                                menu.readRowMenu(tile.menuKey)
-                                tileMenu.popup(mouse.x, mouse.y)
-                            }
+                            if (!model.folder) { tileMenu.show(model.key, mouse.x, mouse.y) }
                         } else {
                             AppsMenu.activate(model.key)
                             if (model.folder) { menu.sel = -1 }
                         }
                     }
                 }
-                Menu {
-                    id: tileMenu
-                    MenuItem {
-                        text: dTr("Open")
-                        onTriggered: { AppsMenu.activate(tile.menuKey) }
-                    }
-                    MenuItem {
-                        text: tile.menuPinnedNow ? dTr("Unpin from apps menu") : dTr("Pin to apps menu")
-                        onTriggered: {
-                            if (tile.menuPinnedNow) { AppsMenu.unpin(tile.menuKey) } else { AppsMenu.pin(tile.menuKey) }
-                        }
-                    }
-                    MenuItem {
-                        visible: AppsMenu.canPinToBar(tile.menuKey)
-                        text: tile.barPinnedNow ? dTr("Unpin from taskbar") : dTr("Pin to taskbar")
-                        onTriggered: {
-                            if (tile.barPinnedNow) { AppsMenu.unpinFromBar(tile.menuKey) } else { AppsMenu.pinToBar(tile.menuKey) }
-                        }
-                    }
-                    // The rest, as the list's rows have it.
-                    MenuSeparator { visible: menu.rowCanAdmin || menu.rowHasLocation || menu.rowCanUninstall || menu.rowHasMore }
-                    MenuItem {
-                        visible: menu.rowCanAdmin
-                        text: dTr("Run as administrator")
-                        onTriggered: { AppsMenu.runAsAdmin(tile.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowHasLocation
-                        text: dTr("Open file location")
-                        onTriggered: { AppsMenu.openFileLocation(tile.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowCanUninstall
-                        text: dTr("Uninstall")
-                        onTriggered: { AppsMenu.uninstall(tile.menuKey) }
-                    }
-                    MenuItem {
-                        visible: menu.rowHasMore
-                        text: dTr("More options")
-                        onTriggered: { AppsMenu.moreOptions(tile.menuKey) }
-                    }
-                }
+                AppRowMenu { id: tileMenu }
             }
         }
     }

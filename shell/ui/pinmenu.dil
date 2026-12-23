@@ -1,0 +1,135 @@
+// A pin's own menu (a right click on it, Win+Alt+digit): an app's jump list,
+// Open, its Options and the bar's groups to move it into; a group's own
+// picks; then Unpin. One menu for a pin on the bar and for one behind the
+// bar's "more" button (bar.dil pinMore), which each wrote it out before --
+// the second without the first's later additions.
+//
+// show() reads what the menu needs now and opens it, from whatever it is
+// written in (the pin, or "more"). The pin is named as it was then
+// (`pinRef`): src/pins.cpp finds it again if the list changed while the menu
+// was up (another bar's edit), and does nothing when it is gone -- its place
+// alone hit whatever had come there.
+
+import "globals.dil"
+import "barmenu.dil"
+import "jumpitems.dil"
+import "api_jumps.dil"
+import "api_pins.dil"
+
+PinMenu : BarMenu {
+    id: pm
+
+    // The bar's monitor (Screen.name).
+    property string screenName: ""
+    // Behind "more": "Move to the front" brings it back onto the bar, before
+    // `frontRef` (the bar's first pin, as the menu opened).
+    property bool   behindMore: false
+    property PinRef frontRef: PinRef { at: -1 }
+
+    // What the menu is for, as show() read it.
+    property PinRef pinRef: PinRef { at: -1 }
+    property bool   isGroup: false
+    property string pinPath: ""      // an app's path; "" for a group
+    property string pinIcon: ""      // a group's cover ("" none): its "Default icon"
+    // An app's jump list (Winzoo's: from its destination files, running or
+    // not) and the bar's groups (Move to group).
+    property JumpList     jumps: JumpList {}
+    property list<string> groups: []
+    // The Recycle Bin's pin: whether it is that, and held anything then (its
+    // "Empty Recycle Bin").
+    property bool isBin: false
+    property bool binFull: false
+
+    function show(pin: PinRef, group: bool, path: string, icon: string) {
+        pm.pinRef = pin
+        pm.isGroup = group
+        pm.pinPath = group ? "" : path
+        pm.pinIcon = icon
+        pm.isBin = !group && Pins.isRecycleBin(path)
+        pm.binFull = Pins.recycleBinFull()
+        pm.jumps = group ? JumpList {} : Jumps.forPath(path)
+        pm.groups = group ? [] : Pins.groupNames(pm.screenName)
+        pm.openOut()
+    }
+
+    JumpHeading { jumps: pm.jumps }
+    Instantiator {
+        model: pm.jumps.rows.length
+        delegate: JumpItem { row: pm.jumps.rows[index]; screenName: pm.screenName }
+    }
+    MenuSeparator { visible: pm.jumps.rows.length > 0 }
+
+    // ---- an app
+    MenuItem {
+        visible: !pm.isGroup
+        text: dTr("Open")
+        onTriggered: { if (pm.pinPath != "") { Pins.launchPin(pm.pinPath, pm.screenName) } }
+    }
+    // The Recycle Bin's pin: emptied, with Windows' own question.
+    MenuItem {
+        visible: pm.isBin
+        enabled: pm.binFull
+        text: dTr("Empty Recycle Bin")
+        onTriggered: { Pins.emptyRecycleBin() }
+    }
+    // Its Options window (src/pins.cpp ask_options).
+    MenuItem {
+        visible: !pm.isGroup && !pm.isBin
+        text: dTr("Options...")
+        onTriggered: { if (pm.pinPath != "") { Pins.askOptions(pm.pinPath) } }
+    }
+    // An app into one of the bar's groups (winzoo's drag onto a folder).
+    MenuSeparator { visible: pm.groups.length > 0 }
+    Instantiator {
+        model: pm.groups.length
+        delegate: MenuItem {
+            text: dTr("Move to group: ") + (index < pm.groups.length ? pm.groups[index] : "")
+            onTriggered: {
+                Pins.moveIntoGroup(pm.pinRef, index, index < pm.groups.length ? pm.groups[index] : "")
+            }
+        }
+    }
+
+    // ---- a group. Its apps are taken out or made its cover from each app's
+    // own menu in the group's popup (ui/groupapp.dil).
+    MenuItem {
+        visible: pm.isGroup
+        text: dTr("Rename group...")
+        onTriggered: { Pins.renameGroup(pm.pinRef) }
+    }
+    // Its Options window (src/pins.cpp ask_group_options): icons only, columns.
+    MenuItem {
+        visible: pm.isGroup
+        text: dTr("Options...")
+        onTriggered: { Pins.groupOptions(pm.pinRef) }
+    }
+    // An icon of its own (Windows' Change Icon dialog), or back to none.
+    MenuItem {
+        visible: pm.isGroup
+        text: dTr("Change icon...")
+        onTriggered: { Pins.askGroupIcon(pm.pinRef) }
+    }
+    MenuItem {
+        visible: pm.isGroup && pm.pinIcon != ""
+        text: dTr("Default icon")
+        onTriggered: { Pins.resetGroupIcon(pm.pinRef) }
+    }
+    MenuItem {
+        visible: pm.isGroup
+        text: dTr("Ungroup")
+        onTriggered: { Pins.ungroup(pm.pinRef) }
+    }
+
+    MenuSeparator {}
+    // Before the bar's first pin: on the bar again, where it can be dragged
+    // to its place.
+    MenuItem {
+        visible: pm.behindMore
+        text: dTr("Move to the front")
+        onTriggered: { if (pm.frontRef.at >= 0) { Pins.move(pm.pinRef, pm.frontRef) } }
+    }
+    MenuItem {
+        text: pm.isGroup ? dTr("Unpin group") : dTr("Unpin from taskbar")
+        onTriggered: { Pins.unpin(pm.pinRef) }
+    }
+}

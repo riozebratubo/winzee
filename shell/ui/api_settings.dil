@@ -43,7 +43,15 @@ global SettingsUi controller
     function parseTenths(text: string) -> int reads()
     // The Backup page: Windows' Save / Open dialogs, then the file.
     function exportSettings()
+    // Import: the file is chosen and read first, and what it would do is said
+    // (importAsked) -- `summary` what it holds, `warnings` what to look at
+    // before saying yes ("" nothing: pins on a network share, scripts, pins
+    // under a name of the file's own). importConfirmed() then reads it in;
+    // importCanceled() lets it go.
     function importSettings()
+    signal importAsked(file: string, summary: string, warnings: string)
+    function importConfirmed()
+    function importCanceled()
     // About: the version, and the third-party licences.
     function version() -> string reads()
     function thirdPartyNotices() -> string reads()

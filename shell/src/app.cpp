@@ -103,30 +103,40 @@ void relaunch_self()
 }
 
 // A shell started by relaunch_self(): the one that started it ends first (up
-// to 10 s), its bars undocked and winzee.db let go.
-void wait_for_predecessor()
+// to 10 s), its bars undocked and winzee.db let go. True when this shell is
+// such a successor.
+bool wait_for_predecessor()
 {
     wchar_t     text[16] = {};
     const DWORD n        = ::GetEnvironmentVariableW(kAfterPidVar, text, 16);
     ::SetEnvironmentVariableW(kAfterPidVar, nullptr);   // not for what this shell starts
     const DWORD pid = n && n < 16 ? wcstoul(text, nullptr, 10) : 0;
     if (!pid)
-        return;
+        return false;
     if (HANDLE p = ::OpenProcess(SYNCHRONIZE, FALSE, pid))
     {
         if (::WaitForSingleObject(p, 10000) != WAIT_OBJECT_0)
             dil::log_warning("winzee", "restart: the shell before (pid %lu) has not ended: starting beside it", pid);
         ::CloseHandle(p);
     }
+    return true;
 }
 
 // One shell at a time: a second one (winzee_shell.exe started by hand while
 // one runs) put a second set of bars over the first's, both docked. The
-// first holds this mutex on the frame thread for its life; a later one waits
-// a little for it (a shell still ending: an upgrade, a restart) and, the
-// first still there, ends at once. WINZEE_ALLOW_SECOND=1 lets a second run
-// (a build tried beside the installed one).
-void only_one_shell()
+// first holds this mutex on the frame thread for its life. A later one
+// started by hand asks the running shell for its settings window -- what
+// starting an app that is already open is for -- and ends at once; one that
+// follows a shell on its way out (`successor`: relaunch_self; or no shell
+// answering: an upgrade, a restart) waits a little for the mutex and, the
+// first still there, ends. WINZEE_ALLOW_SECOND=1 lets a second run (a build
+// tried beside the installed one).
+//
+// Winzee's own check, not DIL's (Manifest.json's single_instance is off):
+// that one runs before dil_main, so a successor never reached its wait -- it
+// found the shell it follows still there, showed that shell's empty host
+// window and ended, and "Restart Winzee" left no bars.
+void only_one_shell(bool successor)
 {
     char   flag[4] = {};
     size_t got     = 0;
@@ -137,7 +147,22 @@ void only_one_shell()
         return;   // not known: started rather than lost
     // Owned from here on (never released: it goes with the process, and the
     // next shell's wait ends as "abandoned").
-    const DWORD r = ::WaitForSingleObject(m, 5000);
+    DWORD r = ::WaitForSingleObject(m, 0);
+    if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED)
+        return;
+    if (!successor)
+        if (HWND link = ::FindWindowExW(HWND_MESSAGE, nullptr, kIpcShellClass, nullptr))
+        {
+            DWORD pid = 0;
+            ::GetWindowThreadProcessId(link, &pid);
+            if (pid)
+                ::AllowSetForegroundWindow(pid);   // its settings window may come to the front
+            const bool asked = IpcSend(link, nullptr, IpcKind::ShowSettings, 0, nullptr, 0);
+            dil::log_info("winzee", "another winzee_shell is running (pid %lu): %s; this one (pid %lu) ends", pid,
+                          asked ? "asked for its settings window" : "it did not answer", ::GetCurrentProcessId());
+            ::ExitProcess(0);
+        }
+    r = ::WaitForSingleObject(m, 5000);
     if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED)
         return;
     dil::log_warning("winzee", "another winzee_shell is running: this one (pid %lu) ends", ::GetCurrentProcessId());
@@ -188,8 +213,8 @@ void end(bool relaunch)
 void start()
 {
     log_file::start();   // first: what follows is kept
-    wait_for_predecessor();   // a shell that restarted itself (relaunch_self)
-    only_one_shell();         // ends this process when another shell runs
+    const bool successor = wait_for_predecessor();   // a shell that restarted itself (relaunch_self)
+    only_one_shell(successor);                       // ends this process when another shell runs
 
     // Auto-reset, not signalled: a SetEvent from before this shell started
     // (one that already ended) does not end this one. Opened, not just made,

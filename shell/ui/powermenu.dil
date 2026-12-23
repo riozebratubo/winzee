@@ -1,0 +1,26 @@
+// The power choices (src/apps.cpp action()): the bar menu's "Power", the apps
+// menu's sidebar button and the classic layout's arrow beside Shut down each
+// wrote the same seven items out.
+//
+// `updatesPending`: updates of Windows wait for a restart, as whoever opens
+// the menu read them just before (AppsMenu.updatesPending) -- "Update and
+// restart" and "Update and shut down" then come before the plain items, as
+// Windows' Start orders them. `withShutDown` false: no "Shut down" (the
+// classic layout has it as a button of its own beside the arrow).
+
+import "api_apps.dil"
+
+PowerMenu : Menu {
+    id: power
+
+    property bool updatesPending: false
+    property bool withShutDown: true
+
+    MenuItem { text: dTr("Lock"); onTriggered: { AppsMenu.action(AppsAction.Lock) } }
+    MenuItem { text: dTr("Sign out"); onTriggered: { AppsMenu.action(AppsAction.SignOut) } }
+    MenuItem { text: dTr("Sleep"); onTriggered: { AppsMenu.action(AppsAction.Sleep) } }
+    MenuItem { visible: power.updatesPending; text: dTr("Update and restart"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndRestart) } }
+    MenuItem { text: dTr("Restart"); onTriggered: { AppsMenu.action(AppsAction.Restart) } }
+    MenuItem { visible: power.updatesPending; text: dTr("Update and shut down"); onTriggered: { AppsMenu.action(AppsAction.UpdateAndShutDown) } }
+    MenuItem { visible: power.withShutDown; text: dTr("Shut down"); onTriggered: { AppsMenu.action(AppsAction.ShutDown) } }
+}

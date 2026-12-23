@@ -6,6 +6,7 @@
 #include "src/engine/window_tracker.h"   // the window's button
 #include "src/model_sync.h"
 #include "src/settings.h"
+#include "src/store.h"      // narrow, widen
 #include "src/tr.h"
 
 #include "dil/runtime/dil.h"
@@ -33,6 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -139,8 +141,8 @@ const Ui kUi[] = {
     { "showBatteryIcon", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Battery icon"), WZ_TR_NOOP("On a computer with a battery: its charge, the bolt while plugged in, the leaf with the battery saver on. A click opens Quick Settings, a right click the power settings."), nullptr, true, "showTrayIcons" },
     { "showSecurityIcon", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Windows Security icon"), WZ_TR_NOOP("A shield with Windows Security's state: green when all is well, yellow when something is not watched, red when something needs you. A click opens Windows Security. Left out while Windows' own Security icon is in the tray."), nullptr, true, "showTrayIcons" },
     { "showUpdatesIcon", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Updates waiting icon"), WZ_TR_NOOP("Shows only while Windows Update waits for a restart to finish installing updates. A click opens Windows Update. Left out while Windows' own update icon is in the tray."), nullptr, true, "showTrayIcons" },
-    { "trayIconsOn", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Notification area on"), WZ_TR_NOOP("Windows 11 shows it on the primary monitor's bar only."), WZ_TR_NOOP("The primary monitor|The monitor below|Every bar"), true, "showTrayIcons" },
-    { "trayIconsMonitor", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Monitor"), WZ_TR_NOOP("Its name, as \\\\.\\DISPLAY2. Not plugged in: the primary."), nullptr, true, "showTrayIcons" },
+    { "trayIconsOn", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Notification area on"), WZ_TR_NOOP("Windows 11 shows it on the primary monitor's bar only."), WZ_TR_NOOP("The primary monitor|The monitor chosen below|Every bar"), true, "showTrayIcons" },
+    { "trayIconsMonitor", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Monitor"), WZ_TR_NOOP("One of the monitors connected now. While it is not plugged in, the primary monitor's bar has the notification area."), nullptr, true, "showTrayIcons" },
     { "trayIconFallbackExe", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Program icon for a blank one"), WZ_TR_NOOP("An app's tray icon that comes with no picture shows its program's icon instead."), nullptr, true, "showTrayIcons" },
     { "trayIconSize", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Icon size"), "", nullptr, true, "showTrayIcons" },
     { "trayIconPadding", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Padding around each icon"), "", nullptr, true, "showTrayIcons" },
@@ -150,8 +152,8 @@ const Ui kUi[] = {
     { "showClock", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Show the clock"), WZ_TR_NOOP("Clicked: the calendar and notifications.") },
     { "useOwnCalendar", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Use Winzee's own calendar"), WZ_TR_NOOP("On: the clock and Win+N open Winzee's calendar, by the bar on any edge; Windows' notifications stay a click away in it. Off: Windows' calendar and notifications, opening by Winzee's bar when it is at the top.") },
     { "showDoNotDisturb", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Mark do not disturb"), WZ_TR_NOOP("A small moon in the clock's corner while Windows' do not disturb is on."), nullptr, true, "showClock" },
-    { "clockTimeFormat", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Time"), WZ_TR_NOOP("$hh hours (24-hour), $HH or $H hours (12-hour, with or without a leading zero), $mm minutes, $ss seconds, $ap AM or PM (as your region writes it)."), nullptr, true, "showClock" },
-    { "clockDateFormat", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Date"), WZ_TR_NOOP("$dd day, $mm month, $yyyy or $yy year."), nullptr, true, "showClock" },
+    { "clockTimeFormat", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Time"), WZ_TR_NOOP("Empty: as Windows writes the time for your region. Or a pattern of your own: $hh hours (24-hour), $HH or $H hours (12-hour, with or without a leading zero), $mm minutes, $ss seconds, $ap AM or PM (as your region writes it). Example: $hh:$mm:$ss"), nullptr, true, "showClock" },
+    { "clockDateFormat", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Date"), WZ_TR_NOOP("Empty: as Windows writes the date for your region. Or a pattern of your own: $dddd or $ddd the weekday, $dd or $d the day, $mmmm or $mmm the month's name, $MM or $M its number, $yyyy or $yy the year. Example: $ddd $dd/$MM/$yyyy"), nullptr, true, "showClock" },
     { "clockTimeFontSize", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Time size (pt)"), "", nullptr, true, "showClock" },
     { "clockDateFontSize", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Date size (pt)"), "", nullptr, true, "showClock" },
     { "clockTimeColor", WZ_TR_NOOP("Tray and clock"), WZ_TR_NOOP("Time colour"), WZ_TR_NOOP("Left at its default, a light bar shows the time in the theme's text colour."), nullptr, true, "showClock" },
@@ -346,6 +348,89 @@ const std::string& lower_kept(const std::string& s)
     return it->second;
 }
 
+// ---- "Notification area on: the monitor chosen below" (trayIconsMonitor)
+//
+// The setting is a monitor's name as Windows gives it (as \\.\DISPLAY2), and
+// its row was a box to type that into -- a name nobody knows by heart. Shown
+// as a drop-down of the monitors connected now instead: the primary first,
+// then left to right, top to bottom, each by its number and where it is. The
+// one saved, when it is not connected, stays in the list (and stays saved)
+// marked so.
+struct MonitorChoice
+{
+    std::string name;    // the setting's value
+    std::string label;   // the drop-down's entry
+};
+
+std::vector<MonitorChoice> monitor_choices()
+{
+    struct Mon
+    {
+        std::wstring name;
+        RECT         rc{};
+        bool         primary = false;
+    };
+    std::vector<Mon> mons;
+    ::EnumDisplayMonitors(
+        nullptr, nullptr,
+        [](HMONITOR m, HDC, LPRECT, LPARAM lp) -> BOOL {
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof mi;
+            if (::GetMonitorInfoW(m, &mi))
+                reinterpret_cast<std::vector<Mon>*>(lp)->push_back(
+                    Mon{ mi.szDevice, mi.rcMonitor, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 });
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&mons));
+    std::stable_sort(mons.begin(), mons.end(), [](const Mon& a, const Mon& b) {
+        if (a.primary != b.primary)
+            return a.primary;
+        return a.rc.left != b.rc.left ? a.rc.left < b.rc.left : a.rc.top < b.rc.top;
+    });
+    // DISPLAY2 -> "2": the number Windows' own Display settings show.
+    auto number = [](const std::wstring& name) {
+        size_t at = name.size();
+        while (at > 0 && name[at - 1] >= L'0' && name[at - 1] <= L'9')
+            --at;
+        return store::narrow(name.substr(at));
+    };
+    std::vector<MonitorChoice> out;
+    for (const Mon& m : mons)
+    {
+        const std::string n    = number(m.name);
+        const std::string size = std::to_string(m.rc.right - m.rc.left) + " x " + std::to_string(m.rc.bottom - m.rc.top);
+        std::string       label = n.empty() ? store::narrow(m.name) : tr_args("Display %1", { n });
+        label += " (" + size + (m.primary ? ", " + tr("primary") : std::string()) + ")";
+        out.push_back({ store::narrow(m.name), label });
+    }
+    const std::string saved = settings::s("trayIconsMonitor");
+    if (!saved.empty() &&
+        std::none_of(out.begin(), out.end(), [&](const MonitorChoice& c) { return c.name == saved; }))
+    {
+        const std::string n = number(store::widen(saved));
+        out.push_back({ saved, (n.empty() ? saved : tr_args("Display %1", { n })) + " (" + tr("not connected") + ")" });
+    }
+    return out;
+}
+
+// The row of trayIconsMonitor as that drop-down: its index is the saved
+// monitor's place in the list (none saved: the first, the primary).
+void monitor_row(ui::SettingRow& r)
+{
+    const std::vector<MonitorChoice> all   = monitor_choices();
+    const std::string                saved = settings::s("trayIconsMonitor");
+    r.kind = ui::SettingKind::Choice;
+    r.text.clear();
+    r.choices.clear();
+    r.num = 0;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        r.choices.push_back(all[i].label);
+        if (all[i].name == saved)
+            r.num = (int)i;
+    }
+}
+
 ui::SettingRow row_of(const Ui& u)
 {
     ui::SettingRow r;
@@ -383,6 +468,8 @@ ui::SettingRow row_of(const Ui& u)
     {
         settings::range(u.key, r.min, r.max);
     }
+    if (strcmp(u.key, "trayIconsMonitor") == 0)
+        monitor_row(r);
     return r;
 }
 
@@ -515,6 +602,14 @@ void set_bool(const std::string& key, bool v)
 }
 void set_int(const std::string& key, int v)
 {
+    // The monitors' drop-down (monitor_row): its index is a monitor's name.
+    if (key == "trayIconsMonitor")
+    {
+        const std::vector<MonitorChoice> all = monitor_choices();
+        if (v >= 0 && (size_t)v < all.size())
+            settings::set_text("trayIconsMonitor", all[(size_t)v].name);
+        return;
+    }
     // A drop-down says its index: the stored number is firstChoice on.
     for (const Ui& u : kUi)
         if (u.choices && key == u.key)

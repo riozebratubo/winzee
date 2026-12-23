@@ -1,6 +1,7 @@
 // See win_icons.h.
 
 #include "src/engine/win_icons.h"
+#include "src/work.h"
 
 #include "src/engine/path_util.h"   // IsQuickLocalPath
 
@@ -797,7 +798,7 @@ void check_window_icon(HWND hwnd, std::function<void()> changed)
     if (!g_check_started)
     {
         g_check_started = true;
-        std::thread(&check_worker).detach();
+        work::run("icons: window icon checks", &check_worker, work::Lasting);
     }
     g_check_wake.notify_one();
 }

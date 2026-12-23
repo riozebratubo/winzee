@@ -803,7 +803,7 @@ Outcome do_install(Job& j, const Found& f)
         j.say(L"Winzee starts " + shell + L".");
     else
         j.say(L"Could not write where the shell is (HKCU\\" + std::wstring(kRegRoot) + L"\\" + kRegShellPath + L": " +
-              error_text((DWORD)wrote) + L"): Winzee will not start " + shell + L" by itself.");
+              error_text((DWORD)wrote) + L"): Winzee stays out of Explorer for this user.");
 
     write_uninstall_entry(j, f, total_kb);
 

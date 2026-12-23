@@ -49,9 +49,9 @@ global Tray controller
     function pointerMove(key: string)
     function wheel(key: string, notches: int)
     // Where the bar shows an icon (dp within the bar window), for
-    // Shell_NotifyIconGetRect; unplaced when its button goes.
+    // Shell_NotifyIconGetRect. (A button that goes says nothing: src/tray.cpp
+    // sends only the places of the icons the bar shows now.)
     function placed(key: string, screen: string, x: real, y: real, w: real, h: real, ratio: real)
-    function unplaced(key: string)
     // The order and the overflow: dragged on the bar, into the overflow, out
     // of it (to: -1, its saved place).
     function move(key: string, to: int)

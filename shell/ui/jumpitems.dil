@@ -1,0 +1,51 @@
+// A jump list's rows in a menu (src/jumps.cpp): the task button's window
+// menu, a pinned app's menu and an app's menu in a pinned group's popup each
+// wrote these out for themselves. In a menu:
+//
+//     JumpHeading { jumps: wm.jumps }
+//     Instantiator {
+//         model: wm.jumps.rows.length
+//         delegate: JumpItem { row: wm.jumps.rows[index]; screenName: wm.screen }
+//     }
+//     MenuSeparator { visible: wm.jumps.rows.length > 0 }
+
+import "globals.dil"
+import "api_jumps.dil"
+
+// The list's first heading ("Tasks", "Recent", ...): shown only when the app
+// has a jump list.
+JumpHeading : MenuItem {
+    id: jumpHead
+
+    property JumpList jumps: JumpList {}
+
+    visible: jumpHead.jumps.rows.length > 0
+    enabled: false
+    text: jumpHead.jumps.heading
+    font.weight: Font.DemiBold
+}
+
+// One row: an item, opened by a pick on the bar's monitor (`screenName`, its
+// Screen.name) -- or a later section's heading: bold, a line above it (it
+// read as one more greyed-out entry).
+JumpItem : MenuItem {
+    id: jumpItem
+
+    property JumpRow row: JumpRow {}
+    property string  screenName: ""
+    readonly property bool head: jumpItem.row.isHeading
+
+    text: jumpItem.row.name
+    enabled: !jumpItem.head
+    font.weight: jumpItem.head ? Font.DemiBold : 0
+    onTriggered: { Jumps.open(jumpItem.row, jumpItem.screenName) }
+
+    Rectangle {
+        visible: jumpItem.head
+        x: 8
+        y: 0
+        width: parent.width - 16
+        height: 1
+        color: Theme.outlineVariant
+    }
+}

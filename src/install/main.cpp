@@ -171,7 +171,7 @@ int wmain(int argc, wchar_t* argv[])
         // --install <shell.exe>: the shell to start; else found by FindShell.
         std::wstring shell = FindShell(exe_path, argc > 2 ? argv[2] : L"");
         if (shell.empty()) {
-            wprintf(L"winzee_shell.exe not found: winzee.dll will not start it (build it, or pass its path).\n");
+            wprintf(L"winzee_shell.exe not found: Winzee stays out of Explorer for this user (build it, or pass its path; or set LaunchShell to 0 to run a shell by hand).\n");
         } else {
             // Said when it could not be written (as winzee_setup does):
             // winzee.dll then starts no shell, with nothing to tell why.
@@ -181,7 +181,7 @@ int wmain(int argc, wchar_t* argv[])
             if (wrote == ERROR_SUCCESS)
                 wprintf(L"Shell: %s\n", shell.c_str());
             else
-                wprintf(L"Could not record the shell's path (error %ld): winzee.dll will not start it.\n", wrote);
+                wprintf(L"Could not record the shell's path (error %ld): Winzee stays out of Explorer for this user.\n", wrote);
         }
     } else {
         // The shell first, while Windows' taskbar is still hidden: its bars

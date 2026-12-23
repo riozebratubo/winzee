@@ -1,5 +1,6 @@
 // See shell_menu.h. Filo's shellmenu.cpp (run, owner_proc, menu_for), for one item.
 #include "src/engine/shell_menu.h"
+#include "src/work.h"
 
 #include <objbase.h>
 #include <shellapi.h>
@@ -202,7 +203,7 @@ void run_menu(const std::wstring& item, POINT at, bool extended)
 
 void shell_context_menu(std::wstring item, POINT at, bool extended)
 {
-    std::thread([item = std::move(item), at, extended] { run_menu(item, at, extended); }).detach();
+    work::run("shell menu", [item = std::move(item), at, extended] { run_menu(item, at, extended); }, work::Lasting);
 }
 
 bool shell_invoke_verb(const std::wstring& item, const wchar_t* verb)

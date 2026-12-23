@@ -1,4 +1,5 @@
 #include "src/network.h"
+#include "src/work.h"
 
 #include "src/shell_open.h"
 #include "src/store.h"
@@ -76,7 +77,7 @@ void ask_connectivity()
         g_askAgain = true;
         return;
     }
-    std::thread([] {
+    work::run("network: connectivity", [] {
         const HRESULT        co  = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         INetworkListManager* nlm = nullptr;
         NLM_CONNECTIVITY     c   = NLM_CONNECTIVITY_DISCONNECTED;
@@ -101,7 +102,7 @@ void ask_connectivity()
                 dil::log_info("winzee", "network: the Network List Manager did not answer: the tip keeps its last text");
         }
         dil::post([source] { got_connectivity(source ? tr(source) : g_connectivity); });
-    }).detach();
+    });
 }
 
 // The state taken: an icon never goes without a tip; each change logged.

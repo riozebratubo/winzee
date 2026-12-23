@@ -38,7 +38,11 @@ SettingsWindow : Window {
 
     // The rows' columns: the label and hint at the left, the control's box at the right.
     readonly property real rowW: list.width - 16
-    readonly property real ctlBoxW: 260
+    // The control's box: 260 wide where there is room, less in a narrow
+    // window -- at the least width the window may have (640) its fixed 260
+    // left the labels 118, most of them cut short. The label's column is
+    // never less than half the row.
+    readonly property real ctlBoxW: Math.max(160, Math.min(260, sw.rowW * 0.5 - 20))
     readonly property real ctlBoxX: sw.rowW - sw.ctlBoxW - 10
 
     function pick(name: string) {
@@ -153,17 +157,59 @@ SettingsWindow : Window {
 
     Dialog {
         id: importAsk
-        title: dTr("Import a backup?")
+        title: dTr("Import %1?").arg(sw.importFile)
         modal: true
         standardButtons: Dialog.Yes | Dialog.No
         anchors.centerIn: parent
-        Text {
-            width: 340
-            wrapMode: Text.WordWrap
-            text: dTr("Your settings, pinned apps and their options, the tray's icons, the task buttons' order and the apps launch history are replaced by the file's, and so are Winzee's Explorer options and Windows' Force close setting (Explorer's take effect when it next starts). Export first to keep them.")
-            color: Theme.textPrimary
+        // One column: the question, what the file holds, and what to look at.
+        Column {
+            width: 420
+            spacing: 10
+            Text {
+                width: 420
+                wrapMode: Text.WordWrap
+                text: dTr("Your settings, pinned apps and their options, the tray's icons, the task buttons' order and the apps launch history are replaced by the file's, and so are Winzee's Explorer options and Windows' Force close setting (Explorer's take effect when it next starts). Export first to keep them.")
+                color: Theme.textPrimary
+            }
+            // What the file chosen would do (SettingsUi.importAsked), said
+            // before any of it is read in: a backup may come from someone else.
+            Text {
+                width: 420
+                wrapMode: Text.WordWrap
+                text: sw.importSummary
+                color: Theme.textSecondary
+            }
+            Text {
+                visible: sw.importWarnings != ""
+                width: 420
+                wrapMode: Text.WordWrap
+                text: dTr("Look at these before you say yes. Import only a backup you made yourself or trust as you would a program:")
+                font.weight: Font.DemiBold
+                color: Theme.textPrimary
+            }
+            Text {
+                visible: sw.importWarnings != ""
+                width: 420
+                wrapMode: Text.WrapAnywhere
+                text: sw.importWarnings
+                color: Theme.textPrimary
+            }
         }
-        onAccepted: { SettingsUi.importSettings() }
+        onAccepted: { SettingsUi.importConfirmed() }
+        // No, Escape or a press outside it: the file is let go.
+        onRejected: { SettingsUi.importCanceled() }
+    }
+    property string importFile: ""
+    property string importSummary: ""
+    property string importWarnings: ""
+    Connections {
+        target: SettingsUi
+        onImportAsked: {
+            sw.importFile = file
+            sw.importSummary = summary
+            sw.importWarnings = warnings
+            importAsk.open()
+        }
     }
 
     // ---- the settings
@@ -322,7 +368,9 @@ SettingsWindow : Window {
                     y: 10
                     width: sw.ctlBoxX - x - 10
                     text: model.label
-                    elide: Text.ElideRight
+                    // On a second line rather than cut short ("..."): a
+                    // label that did not fit could not be read at all.
+                    wrapMode: Text.WordWrap
                     font.pixelSize: Cfg.fontPx + 1
                     color: Theme.textPrimary
                 }
@@ -411,6 +459,19 @@ SettingsWindow : Window {
             }
         }
 
+        // A search that finds nothing says so: the page was left blank
+        // under "Found", as if it were still looking.
+        Text {
+            visible: find.text != "" && sw.rows.count == 0
+            x: 18
+            y: heading.y + heading.height + 16
+            width: parent.width - 36
+            wrapMode: Text.WordWrap
+            text: dTr("No setting matches \"%1\". Try another word: the search looks in every setting's name and description.").arg(find.text)
+            font.pixelSize: Cfg.fontPx
+            color: Theme.textSecondary
+        }
+
         // ---- Backup
         Column {
             visible: sw.onBackup
@@ -434,7 +495,8 @@ SettingsWindow : Window {
                 }
                 Button {
                     text: dTr("Import...")
-                    onClicked: { importAsk.open() }
+                    // The file first; what it would do is then asked (importAsk).
+                    onClicked: { SettingsUi.importSettings() }
                 }
             }
             Text {

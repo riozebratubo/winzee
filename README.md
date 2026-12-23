@@ -8,7 +8,7 @@ Winzee hides the Windows taskbar and draws its own bars in their place, one per 
 
 ## Download
 
-Get it here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winzee-1.3.0-setup.exe.
+Get the installer here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winzee-1.3.0-setup.exe
 
 <!-- TODO: screenshot(s) here, e.g. ![Winzee](images/winzee.png) -->
 
@@ -42,7 +42,7 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winz
 - The notification area with an overflow, icons ordered by dragging
 - Windows' network, volume and battery icons
 - Input language indicator
-- Clock with your own time and date formats, a do-not-disturb mark, and Winzee's own calendar (Win+N) or Windows' calendar and notifications
+- Clock in your region's time and date format or one of your own, a do-not-disturb mark, and Winzee's own calendar (Win+N) or Windows' calendar and notifications
 
 **And**
 - Lots of settings, all searchable, that apply at once
@@ -56,13 +56,19 @@ Get it here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winz
 
 ## Install
 
-1. Download the latest release and extract it to a folder.
-2. Run `winzee_setup.exe` and choose **Install**. Windows asks for administrator rights, because Winzee installs into Program Files and registers itself with Explorer.
+1. Download the installer from the link above: one file, `winzee-<version>-setup.exe`, with everything Winzee needs packed inside it. There is nothing to extract.
+2. Run it and choose **Install**. Windows asks for administrator rights, because Winzee installs into `Program Files\Winzee` and registers itself with Explorer.
 3. Explorer restarts, and the Winzee bar takes the place of the Windows taskbar.
+
+To upgrade, run a newer installer and choose **Upgrade**: your settings and pinned apps are kept.
 
 The binaries aren't code-signed, so Windows SmartScreen may warn you the first time. Choose **More info → Run anyway** if you trust the download.
 
-**Uninstall:** run Setup again (it's also listed under Windows' **Settings → Apps → Installed apps**) and choose **Uninstall...**. You can tick a box to remove your settings too. Explorer restarts with the Windows taskbar back.
+**Uninstall:** open Windows' **Settings → Apps → Installed apps**, find **Winzee** and choose **Uninstall** (or run the installer again), then choose **Uninstall...**. You can tick a box to remove your settings too. Explorer restarts with the Windows taskbar back.
+
+**More than one user on the PC:** Winzee's files are installed once for the whole PC, but Winzee is switched on per user. Only the user who ran the installer gets the Winzee bar; for everyone else Windows' own taskbar stays exactly as it was. Another user who wants Winzee signs in and runs the installer once themselves (**Reinstall**).
+
+**Starting it again:** Winzee starts with Explorer, at sign-in. If you chose **Exit Winzee** from the bar's menu, run `winzee_shell.exe` from the install folder to bring the bars back; running it while Winzee is already up opens the settings window.
 
 **Where things are kept:** settings, pins and the apps list in `%LOCALAPPDATA%\winzee\winzee.db`, and a log in `%LOCALAPPDATA%\winzee\shell.log`.
 
@@ -71,7 +77,9 @@ The binaries aren't code-signed, so Windows SmartScreen may warn you the first t
 - To export: right-click an empty spot on the bar, choose **Settings...**, open the **Backup** page and click **Export...**. Pick where to save the file.
 - To import: on the same page, click **Import...** and pick the file. It replaces your current settings, pinned apps and tray layout, so export first if you want to keep them.
 
-Paths inside your user folders are saved so another user or PC finds them in its own, so the file can be shared with others or carried across machines.
+Paths inside your user folders are saved so another user or PC finds them in its own, so the file can be carried across machines.
+
+Before anything is replaced, Winzee shows what the chosen file would do: how many settings and pinned apps it holds, whether it changes Winzee's Explorer options or Windows' *Force close* setting, and -- to look at before saying yes -- any pinned app that is on a network share, is a script or a command interpreter, or is shown under a name the file gives it. **Treat a backup from someone else as you would a program from them:** a pin can start anything, under any name. Import only files you made yourself or trust.
 
 ## Licence
 
@@ -130,6 +138,22 @@ The result is `out\winzee-win64\`: `winzee_setup.exe` with the files it installs
 The build scripts find the Visual Studio the machine has (the newest with the MSVC x64 tools, through `vswhere`), whatever its version. Set `WINZEE_VS` to a Visual Studio install folder to pick one by hand. `build.bat vs` writes a solution for that Visual Studio into `build\vs\`.
 
 `build-all.bat -Part core|shell|setup` builds one part on its own, into `build\`.
+
+`build_package.bat` makes what a release is: the single installer, `out\winzee-<version>-setup.exe`, with the files packed into it. The version is the one in `shell\Manifest.json` (and `package\Manifest.json`, which must say the same).
+
+### Tests
+
+`tests\` holds Winzee's automated tests, a CMake project of its own built with DIL's test framework (DIL's `docs/TESTING.md`). They cover the shell's logic that needs no desktop around it: the clock's patterns, the backup file's reader and writer, what an import says before it is done, the saved order of buttons and icons, and the apps menu's search. From the Winzee folder:
+
+```powershell
+cmake -S tests -B build\tests -A x64
+cmake --build build\tests --config Release
+ctest --test-dir build\tests -C Release -L dil --output-on-failure
+```
+
+or, from the DIL checkout, `.\tests\dil-test.ps1 -Suites <winzee>\tests`. See `tests\README.md` for what is covered and what to add next.
+
+Some comments in the source point at `tools\...` scripts and notes (probes written while a problem was studied). Those are development aids kept outside this repository; nothing in the build needs them, and `WINZEE_BUILD_TOOLS` stays off.
 
 ### The development scripts
 

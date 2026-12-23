@@ -88,11 +88,10 @@ void keyboard_done(bool back);
 void chevron_placed(const std::string& screen, double x, double y, double w, double h, double ratio);
 
 // Where the bar shows an icon, in dp within the bar window (bar.dil reports
-// it as it moves); placed_gone() when its button goes. winzee.dll is sent
+// it as it moves). winzee.dll is sent
 // the places in screen pixels, to answer Shell_NotifyIconGetRect.
 // `ratio`: the bar's px per dp (Screen.devicePixelRatio).
 void placed(const std::string& key, const std::string& screen, double x, double y, double w, double h, double ratio);
-void placed_gone(const std::string& key);
 // Every place sent again (a new winzee.dll, or a Welcome after a Hello: the
 // DLL forgets them when a shell says Hello).
 void send_places_again();

@@ -7,6 +7,8 @@
 // its window placed, the launch counted).
 #pragma once
 
+#include "src/work.h"
+
 #include "dil/runtime/dil_log.h"
 
 #ifndef NOMINMAX
@@ -18,7 +20,6 @@
 #include <shellapi.h>
 
 #include <string>
-#include <thread>
 #include <utility>
 
 namespace wz {
@@ -26,7 +27,7 @@ namespace wz {
 inline void shell_open(std::wstring target)
 {
     ::AllowSetForegroundWindow(ASFW_ANY);
-    std::thread([target = std::move(target)] {
+    work::run("open", [target = std::move(target)] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         // Said when it fails, as the other launches: a pick that did nothing
         // (a page this Windows does not have) left no trace.
@@ -35,7 +36,7 @@ inline void shell_open(std::wstring target)
             dil::log_warning("winzee", "open: %ls not opened (%d)", target.c_str(), (int)r);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-    }).detach();
+    });
 }
 
 } // namespace wz
