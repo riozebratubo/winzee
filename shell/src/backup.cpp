@@ -39,6 +39,9 @@ namespace backup {
 
 namespace {
 
+// The longest text setting an import takes (a clock format, a monitor's name:
+// a few dozen bytes).
+constexpr size_t kMaxTextSetting = 1024;
 
 std::string portable(std::string s);   // below
 
@@ -128,7 +131,7 @@ void ask(bool save, std::function<void(const std::wstring&)> then)
     const std::wstring kind  = store::widen(tr("Winzee backup (*.json)"));
     const std::wstring every = store::widen(tr("Every file"));
     const std::wstring title = store::widen(save ? tr("Export Winzee's settings") : tr("Import Winzee's settings"));
-    work::run("backup: file dialog", [save, parent, kind, every, title, then = std::move(then)] {
+    const bool ran = work::run("backup: file dialog", [save, parent, kind, every, title, then = std::move(then)] {
         const HRESULT   co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring    chosen;
         IFileDialog*    dlg = nullptr;
@@ -166,6 +169,9 @@ void ask(bool save, std::function<void(const std::wstring&)> then)
         if (!chosen.empty())
             dil::post([then, chosen] { then(chosen); });
     }, work::Lasting);
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        s_open = false;
 }
 
 std::string file_name(const std::wstring& path)
@@ -496,15 +502,26 @@ std::string export_to(const std::wstring& path)
     // A list that could not be read was written as an empty one: the backup
     // passed for good, over the one before, and its import emptied the user's
     // pins.
-    if (store::read_failures() != failures)
+    // The settings likewise (settings::load): read as the defaults, they
+    // were exported as what the user had set.
+    if (store::read_failures() != failures || settings::read_failed())
         return tr("Winzee's own data (winzee.db) could not be read");
 
     // Written beside it first, then put in its place: written over in place,
     // a failure part-way (a full disk, the shell ending) left neither the
     // old backup nor the new one.
-    const std::wstring part = path + L".part";
-    FILE*              f    = nullptr;
-    if (_wfopen_s(&f, part.c_str(), L"wb") || !f)
+    // Under a name of its own, made new ("x"): a fixed "<name>.part" was
+    // another file the user may have had there, written over.
+    std::wstring part;
+    FILE*        f = nullptr;
+    for (int n = 0; n < 16 && !f; ++n)
+    {
+        part = path + L"." + std::to_wstring(::GetCurrentProcessId()) + L"-" + std::to_wstring(::GetTickCount64() + n) +
+               L".part";
+        if (_wfopen_s(&f, part.c_str(), L"wbx"))
+            f = nullptr;
+    }
+    if (!f)
         return tr("could not write the file");
     const bool ok = fwrite(j.data(), 1, j.size(), f) == j.size() && fflush(f) == 0 &&
                     ::FlushFileBuffers((HANDLE)_get_osfhandle(_fileno(f)));
@@ -540,6 +557,18 @@ std::string read_backup(const std::wstring& path, Json& root)
     if (r.p != text.size())
         r.bad = true;
     if (r.bad || root.type != Json::Obj || !root.get("winzee"))
+        return tr("it is not a Winzee backup");
+    // Its format a number this Winzee knows (1, 2), and its settings there:
+    // anything named "winzee" passed -- a later format read as this one, and
+    // a file with no settings at all put every setting back to its default
+    // and said "Imported".
+    const Json* f = root.get("winzee");
+    if (f->type != Json::Num || f->n < 1)
+        return tr("it is not a Winzee backup");
+    if (f->n > 2)
+        return tr("it was made by a newer Winzee");
+    const Json* set = root.get("settings");
+    if (!set || set->type != Json::Obj)
         return tr("it is not a Winzee backup");
     return "";
 }
@@ -647,6 +676,11 @@ std::string import_backup(const Json& root)
     // again once, as it ends (settings::Batch). All of it or none: a list
     // winzee.db refuses (store::write_failures) gives the whole import up.
     settings::Batch batch;
+    // Not begun (winzee.db held by another program just then): nothing is
+    // written at all -- without the transaction each list went in on its
+    // own, and the import that "could not be written" had written half of it.
+    if (!batch.began())
+        return tr("Winzee's own data (winzee.db) could not be written");
     const unsigned  write_failures = store::write_failures();
 
     // Format 2 writes the user's folders as %VARS%: expanded for this user.
@@ -727,7 +761,10 @@ std::string import_backup(const Json& root)
                 store::Launch l;
                 l.path  = here(path);
                 l.count = whole(v.a[0].n, 0, INT64_MAX);
-                l.last  = whole(v.a[1].n, 0, INT64_MAX);
+                // No later than now: a time ahead (a file edited by hand, or
+                // one in milliseconds) never aged and was never dropped, and
+                // its app led the menu for good.
+                l.last  = whole(v.a[1].n, 0, store::unix_now());
                 // Its score (as of `last`); a backup from before it had
                 // none: the count, as the database's own migration took.
                 l.score = v.a.size() >= 3 && v.a[2].type == Json::Num && v.a[2].n >= 0 && v.a[2].n < 1e9
@@ -749,7 +786,7 @@ std::string import_backup(const Json& root)
                 p.query = v.a[0].s;
                 p.path  = here(v.a[1].s);
                 p.score = v.a[2].n;
-                p.last  = whole(v.a[3].n, 0, INT64_MAX);
+                p.last  = whole(v.a[3].n, 0, store::unix_now());   // (as a launch's)
                 all.push_back(std::move(p));
             }
         store::set_picks(all);
@@ -823,7 +860,9 @@ std::string import_backup(const Json& root)
                     ++skipped;
                 break;
             case settings::Text:
-                if (v.type == Json::Str)
+                // No text setting is longer than a format or a name: one of
+                // any length the file held was taken whole.
+                if (v.type == Json::Str && v.s.size() <= kMaxTextSetting)
                     settings::set_text(k, v.s);
                 else
                     ++skipped;

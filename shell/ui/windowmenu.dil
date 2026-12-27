@@ -37,6 +37,9 @@ WindowMenu : Item {
     // What "Force close" ends ("" not offered): Tasks.endTaskTarget.
     property string endTarget: ""
 
+    // Up now: its button shows no tooltip over it.
+    readonly property bool opened: menu.opened
+
     function show(k: string, sk: string) {
         wm.key = k
         wm.stackKey = sk

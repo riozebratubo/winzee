@@ -160,6 +160,7 @@ BarWindow : AppBarWindow {
     // tray and its chevron join them).
     property real rightWidth: bar.vertical
         ? clockBox.height + langBox.height + (trayRow.visible ? trayRow.height + 4 : 0) + trayChevron.height
+          + (Cfg.showRightClickGap ? 20 : 0)   // the gap on a left or right bar too
         : (Cfg.showClock ? Cfg.clockWidth.value : 0) + langBox.width + (trayRow.visible ? trayRow.width + 4 : 0)
           + trayChevron.width + (Cfg.showRightClickGap ? 20 : 0)
     // A task button's size along a vertical bar (across a horizontal one it
@@ -888,7 +889,10 @@ BarWindow : AppBarWindow {
                         Image {
                             visible: model.icon != ""
                             anchors.centerIn: parent
-                            width: Math.max(16, Math.min(Cfg.pinnedIconSize.value, pin.width - 8))   // Pinned icon size, within the bar
+                            // Pinned icon size, within its pin both ways: on a left or right
+                            // bar with titles the pin is as wide as the bar and only
+                            // pinSize long, and a larger icon ran over its neighbours.
+                            width: Math.max(16, Math.min(Cfg.pinnedIconSize.value, Math.min(pin.width, pin.height) - 8))
                             height: width
                             source: model.icon
                             sourceSize.width: Math.round(width * Screen.devicePixelRatio)
@@ -957,6 +961,8 @@ BarWindow : AppBarWindow {
                         // menu lists it, a group's own): a pin showed only its icon.
                         ToolTip.text: model.name
                         ToolTip.visible: !Cfg.pinTooltipsOff && containsMouse && model.name != "" && !pin.moved
+                                         // Not over its own menus: the tip came up on them.
+                                         && !pinMenu.opened && !groupMenu.opened
                         ToolTip.delay: Cfg.tooltipDelay.value
                         // Its jump list read ahead, for the menu a right click opens.
                         onContainsMouseChanged: {
@@ -1000,7 +1006,9 @@ BarWindow : AppBarWindow {
                                 // (The drag's own pin by `index`; a place past the row's
                                 // end -- a pin gone since the last move -- drops nothing.)
                                 let n = bar.pins.count
-                                if (bar.dragInto >= 0 && bar.dragInto < n && bar.dragInto != index) {
+                                if (index >= n) {
+                                    // (The pin dragged gone meanwhile: nothing to move.)
+                                } else if (bar.dragInto >= 0 && bar.dragInto < n && bar.dragInto != index) {
                                     Pins.dropIntoGroup(bar.pinRef(index), bar.pinRef(bar.dragInto))
                                 } else if (bar.dragInto < 0 && bar.dragTo >= 0 && bar.dragTo < n && bar.dragTo != index) {
                                     Pins.move(bar.pinRef(index), bar.pinRef(bar.dragTo))
@@ -1099,7 +1107,9 @@ BarWindow : AppBarWindow {
                 anchors.fill: parent
                 hoverEnabled: true
                 ToolTip.text: dTr("More pinned apps")
+                // Not over its own menus (as the pins').
                 ToolTip.visible: !Cfg.pinTooltipsOff && containsMouse
+                                 && !pinMoreMenu.opened && !pinMoreGroup.opened && !pinMoreItem.opened
                 ToolTip.delay: Cfg.tooltipDelay.value
                 onClicked: {
                     AppsMenu.close()
@@ -1227,6 +1237,35 @@ BarWindow : AppBarWindow {
                 id: pinMoreItem
                 screenName: bar.screenName
                 behindMore: true
+            }
+        }
+
+        // Files dragged over the task buttons: nothing is dropped on a
+        // button (the drag shows "no drop" -- accepted with no action, so
+        // its moves are still heard: one refused as it enters is heard no
+        // more), but resting on one brings its window forward (taskDwell).
+        // Written before pinDrop: a drag goes to the area made last of those
+        // under it (DIL's dil_drop.cpp), and this one, taking every drag,
+        // covered pinDrop's strip when there were no pins (a file let go
+        // there did nothing).
+        DropArea {
+            id: taskDrop
+            x: taskRow.x
+            y: taskRow.y
+            width: taskRow.width
+            height: taskRow.height
+            onEntered: (drag) => {
+                drag.accept(0)
+                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
+            }
+            onPositionChanged: (drag) => {
+                drag.accept(0)
+                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
+            }
+            onExited: { bar.taskFileFollow(-1) }
+            onDropped: (drop) => {
+                drop.accept(0)
+                bar.taskFileFollow(-1)
             }
         }
 
@@ -1362,7 +1401,9 @@ BarWindow : AppBarWindow {
             color: Look.separatorColor
         }
         Rectangle {
-            visible: Cfg.showSeparators && trayRow.visible && langBox.visible
+            // (With the tray off too: the far end's group then starts here, and
+            // the only line stood inside it, between the language and the clock.)
+            visible: Cfg.showSeparators && langBox.visible
             x: bar.vertical ? 6 : langBox.x - 2
             y: bar.vertical ? langBox.y - 2 : 6
             width: bar.vertical ? parent.width - 12 : 1
@@ -1508,38 +1549,17 @@ BarWindow : AppBarWindow {
                         let into = bar.taskDragInto >= 0 && bar.taskInto(pointer, taskBtn.place) == bar.taskDragInto
                                    ? bar.taskDragInto : -1
                         bar.endTaskDrag()
-                        if (into >= 0) { Tasks.stackOnto(model.key, bar.tasks.get(bar.rowAt(into, bar.swapIn, bar.taskShown)).key) }
-                        else if (to != taskBtn.place) {
+                        // (A place past the rows' end -- a window gone since the
+                        // last move -- drops nothing.)
+                        let intoRow = into >= 0 ? bar.rowAt(into, bar.swapIn, bar.taskShown) : -1
+                        let toRow = to >= 0 ? bar.rowAt(to, bar.swapIn, bar.taskShown) : -1
+                        if (into >= 0 && intoRow < bar.tasks.count) { Tasks.stackOnto(model.key, bar.tasks.get(intoRow).key) }
+                        else if (into < 0 && to != taskBtn.place && toRow >= 0 && toRow < bar.tasks.count) {
                             bar.taskSnap = true
-                            Tasks.move(model.key, bar.tasks.get(bar.rowAt(to, bar.swapIn, bar.taskShown)).key)
+                            Tasks.move(model.key, bar.tasks.get(toRow).key)
                         }
                     }
                 }
-            }
-        }
-
-        // Files dragged over the task buttons: nothing is dropped on a
-        // button (the drag shows "no drop" -- accepted with no action, so
-        // its moves are still heard: one refused as it enters is heard no
-        // more), but resting on one brings its window forward (taskDwell).
-        DropArea {
-            id: taskDrop
-            x: taskRow.x
-            y: taskRow.y
-            width: taskRow.width
-            height: taskRow.height
-            onEntered: (drag) => {
-                drag.accept(0)
-                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
-            }
-            onPositionChanged: (drag) => {
-                drag.accept(0)
-                bar.taskFileFollow(bar.vertical ? drag.y : drag.x)
-            }
-            onExited: { bar.taskFileFollow(-1) }
-            onDropped: (drop) => {
-                drop.accept(0)
-                bar.taskFileFollow(-1)
             }
         }
 
@@ -2020,7 +2040,8 @@ BarWindow : AppBarWindow {
             x: bar.vertical ? 0 : clockBox.x - width
             y: bar.vertical ? clockBox.y - height : 0
             width: bar.vertical ? parent.width : (visible ? langText.width + 12 : 0)
-            height: bar.vertical ? (visible ? 30 : 0) : parent.height
+            // (As tall as its text at the size set: 30 at the default.)
+            height: bar.vertical ? (visible ? Math.max(30, Math.ceil(Cfg.barFontPx * 1.35) + 10) : 0) : parent.height
             color: langArea.containsMouse ? Look.buttonHover : "transparent"
             radius: bar.cornerR
 

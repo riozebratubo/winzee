@@ -6,6 +6,9 @@
 
 #include "src/store.h"
 
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -32,7 +35,68 @@ bool refuse_boom(const char* table, const char* column)
     return store::db().exec(sql);
 }
 
+// A folder of the test's own for a database on the disk, gone as it ends.
+struct Folder
+{
+    explicit Folder(const char* name) : at(std::filesystem::temp_directory_path() / name)
+    {
+        std::filesystem::remove_all(at);
+        std::filesystem::create_directories(at);
+    }
+    ~Folder()
+    {
+        store::close();
+        std::error_code ignored;
+        std::filesystem::remove_all(at, ignored);
+    }
+    std::string db() const { return (at / "winzee.db").string(); }
+    int files_with(const std::string& text) const
+    {
+        int n = 0;
+        for (const auto& e : std::filesystem::directory_iterator(at))
+            n += e.path().filename().string().find(text) != std::string::npos;
+        return n;
+    }
+    std::filesystem::path at;
+};
+
 } // namespace
+
+DIL_TEST(Store, a_damaged_file_is_set_aside_and_a_new_one_started)
+{
+    Folder dir("winzee_store_test_damaged");
+    {
+        std::ofstream out(dir.db(), std::ios::binary);
+        for (int i = 0; i < 4096; ++i)
+            out << "this is no database ";
+    }
+    VERIFY(store::open_at(dir.db()));
+    VERIFY(store::open_problem() == store::OpenProblem::Replaced);
+    COMPARE(dir.files_with(".damaged-"), 1);   // kept, not thrown away
+    store::set_meta("k", "v");
+    store::close();
+    // The new one is a database like any other.
+    VERIFY(store::open_at(dir.db()));
+    VERIFY(store::open_problem() == store::OpenProblem::None);
+    COMPARE(store::meta("k"), std::string("v"));
+}
+
+DIL_TEST(Store, a_newer_winzees_file_is_left_alone)
+{
+    Folder dir("winzee_store_test_newer");
+    VERIFY(store::open_at(dir.db()));
+    // This build's own schema is the one it says it knows: a Migration added
+    // to winzee.qry without kSchemaVersion fails here.
+    VERIFY(store::open_problem() == store::OpenProblem::None);
+    const int64_t mine = store::db().user_version();
+    VERIFY(store::db().set_user_version(mine + 1));
+    store::close();
+
+    VERIFY(!store::open_at(dir.db()));
+    VERIFY(store::open_problem() == store::OpenProblem::Newer);
+    VERIFY(!store::is_open());
+    COMPARE(dir.files_with(".damaged-"), 0);
+}
 
 DIL_TEST(Store, a_pinned_list_reads_back_as_written)
 {

@@ -80,9 +80,12 @@ StackItem : Item {
             live: item.visible
         }
 
+        // Too narrow for a title (a vertical bar, a crowded one: the entry
+        // is as wide as its button): the icon alone, centred, as the bar's
+        // buttons -- not an icon off its centre and two letters of a title.
         Image {
             id: img
-            x: 6
+            x: item.width < item.iconPx + 40 ? (face.width - width) / 2 : 6
             anchors.verticalCenter: parent.verticalCenter
             width: item.iconPx
             height: item.iconPx
@@ -93,6 +96,7 @@ StackItem : Item {
         }
         Text {
             id: titleText
+            visible: item.width >= item.iconPx + 40
             anchors.left: img.right
             anchors.leftMargin: 6
             anchors.right: parent.right

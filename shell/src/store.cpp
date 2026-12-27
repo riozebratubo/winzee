@@ -14,6 +14,7 @@
 #include <string.h>   // _stricmp (same_path)
 
 #include <cmath>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <set>
@@ -28,6 +29,7 @@ namespace {
 dil::sql::Database g_db;
 std::string        g_folder;
 unsigned           g_read_failures = 0;   // read_failures()
+OpenProblem        g_open_problem  = OpenProblem::None;
 
 void warn(const char* what, const std::string& detail)
 {
@@ -182,6 +184,7 @@ bool open()
     if (g_db.is_open())
         return true;
 
+    g_open_problem = OpenProblem::Failed;   // until open_at says otherwise
     PWSTR local = nullptr;
     if (FAILED(::SHGetKnownFolderPath(FOLDERID_LocalAppData, KF_FLAG_CREATE, nullptr, &local)))
     {
@@ -196,24 +199,77 @@ bool open()
     return open_at(g_folder + "\\winzee.db");
 }
 
-bool open_at(const std::string& path)
+namespace {
+
+// The schema this build's statements were checked against: the highest
+// Migration of winzee.qry.
+constexpr int64_t kSchemaVersion = 12;
+
+// The file is no database any more -- not one merely busy or unwritable
+// (SQLITE_CORRUPT, SQLITE_NOTADB; extended codes included).
+bool damaged(int code) { return (code & 0xff) == 11 || (code & 0xff) == 26; }
+
+// One try: opened and brought up to date. `code`: SQLite's, on a failure.
+bool open_once(const std::string& path, int& code)
 {
-    if (g_db.is_open())
-        return true;
+    code = 0;
     if (!g_db.open(path.c_str()))
     {
+        code = g_db.error_code();
         warn("open", g_db.error());
         return false;
     }
     auto m = qry::winzee::migrate(g_db);
     if (!m.success)
     {
+        code = g_db.error_code();
         warn("migrate", m.summary());
         g_db.close();
         return false;
     }
     return true;
 }
+
+} // namespace
+
+bool open_at(const std::string& path)
+{
+    if (g_db.is_open())
+        return true;
+    g_open_problem = OpenProblem::None;
+    int code       = 0;
+    if (!open_once(path, code))
+    {
+        g_open_problem = OpenProblem::Failed;
+        if (!damaged(code))
+            return false;
+        // Damaged: set aside under another name (nothing of it is thrown
+        // away) and a new one started -- else every start ran with nothing
+        // kept, for good, and only the log said so.
+        const std::string aside = path + ".damaged-" + std::to_string((long long)time(nullptr));
+        if (!::MoveFileExW(widen(path).c_str(), widen(aside).c_str(), 0))
+            return false;
+        for (const char* ext : { "-wal", "-shm" })   // (not there: fine)
+            ::MoveFileExW(widen(path + ext).c_str(), widen(aside + ext).c_str(), 0);
+        dil::log_warning("winzee", "store: winzee.db is damaged: kept as %s, a new one started", aside.c_str());
+        if (!open_once(path, code))
+            return false;
+        g_open_problem = OpenProblem::Replaced;
+        return true;
+    }
+    // Written by a later Winzee (a schema this build's statements were never
+    // checked against): left alone, not read or written as if it were ours.
+    if (g_db.user_version() > kSchemaVersion)
+    {
+        warn("open", "winzee.db is from a newer Winzee (schema " + std::to_string((long long)g_db.user_version()) + ")");
+        g_db.close();
+        g_open_problem = OpenProblem::Newer;
+        return false;
+    }
+    return true;
+}
+
+OpenProblem open_problem() { return g_open_problem; }
 
 bool is_open() { return g_db.is_open(); }
 

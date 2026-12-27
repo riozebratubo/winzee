@@ -555,6 +555,13 @@ void save_unsaved()
         return;
     const std::vector<char> asked = g_unsaved;
     dil::sql::Transaction   t(store::db());
+    // Not begun (winzee.db busy): nothing written one by one outside it --
+    // all of it still owed, as when the commit fails below.
+    if (!t.ok())
+    {
+        dil::log_warning("winzee", "settings: saving: %s", store::db().error().c_str());
+        return;
+    }
     for (size_t k = 0; k < g_unsaved.size(); ++k)
         if (g_unsaved[k] && write_one(k))
             g_unsaved[k] = 0;
@@ -596,8 +603,10 @@ void store_value(size_t at, const Val& v)
             });
         }
     }
-    changed(e.p->name);
+    // The other of its pair put right first: told before it, the listeners
+    // (the bars) worked with a min above the max for one round.
     keep_ordered(at);
+    changed(e.p->name);
 }
 
 // Settings that bound a range together: the first never above the second.
@@ -641,7 +650,11 @@ void set_number(const char* key, Kind want, int n)
     store_value(at, v);
 }
 
+bool g_read_failed = false;   // load()'s last read of winzee.db failed
+
 } // namespace
+
+bool read_failed() { return g_read_failed; }
 
 void load()
 {
@@ -651,6 +664,9 @@ void load()
     if (store::is_open())
     {
         auto all = qry::Settings::AllSettings().run(store::db());
+        // Said to the backup too (read_failed): the session then runs on
+        // the defaults, and an export wrote those as the user's settings.
+        g_read_failed = !all.success;
         if (!all.success)
             dil::log_warning("winzee", "settings: reading: %s", all.summary().c_str());
         for (const auto& [key, text] : all.values)
@@ -808,11 +824,19 @@ Batch::Batch()
 {
     if (g_batch_depth++ == 0)
     {
+        // A value set a moment before, still waiting for its write: written
+        // now, on its own -- the batch given up (abandon) forgets those.
+        save_unsaved();
         g_batch_changed = false;
         if (store::is_open())
             g_batch_tx = std::make_unique<dil::sql::Transaction>(store::db());
+        if (g_batch_tx && !g_batch_tx->ok())
+            dil::log_warning("winzee", "settings: no transaction to set them together in: %s",
+                             store::db().error().c_str());
     }
 }
+
+bool Batch::began() const { return !g_batch_tx || g_batch_tx->ok(); }
 
 Batch::~Batch() { finish(); }
 
@@ -825,7 +849,9 @@ bool Batch::finish()
         return ok_;
     if (g_batch_tx)
     {
-        if (!g_batch_tx->commit())
+        if (!g_batch_tx->ok())
+            ok_ = false;   // never begun: what was set under it is written or owed one by one
+        else if (!g_batch_tx->commit())
         {
             dil::log_warning("winzee", "settings: saving them together: %s", store::db().error().c_str());
             ok_ = false;

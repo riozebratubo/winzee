@@ -220,7 +220,7 @@ void browse_open_in(int ticket, const std::string& start)
     ::GetWindowThreadProcessId(fg, &pid);
     HWND parent = pid == ::GetCurrentProcessId() ? fg : nullptr;
     const std::wstring title = store::widen(tr("Open in"));   // on the frame thread (ask_pin_program)
-    work::run("pins: folder picker", [start, parent, ticket, title] {
+    const bool ran = work::run("pins: folder picker", [start, parent, ticket, title] {
         picker_running(g_folder_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring     chosen;
@@ -264,4 +264,7 @@ void browse_open_in(int ticket, const std::string& start)
                 ui::Pins::openInBrowsed(ticket, dir);
             });
     }, work::Lasting);
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        picker_done(g_folder_picker);
 }

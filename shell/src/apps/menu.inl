@@ -91,6 +91,7 @@ void toggle(const std::string& screen)
     g_was_front   = false;
     load_launches();   // the counts as they are now (launches since the last opening)
     refresh();
+    tell_room();   // before it opens: its size is worked out as it does (appsmenu.dil fitSize)
     set_open(true);
     dil::post([] { place(); });
 }

@@ -19,6 +19,12 @@ bool open();
 // open() does once it knows where winzee.db is, and what the tests open
 // (tests/store_test.cpp) -- never the user's own file.
 bool open_at(const std::string& path);
+// How the last open() went: None fine; Failed the file could not be opened
+// or brought up to date (nothing is kept this run); Newer it is a later
+// Winzee's (left alone, nothing kept); Replaced it was damaged, set aside
+// beside itself and a new one started (open() true).
+enum class OpenProblem { None, Failed, Newer, Replaced };
+OpenProblem open_problem();
 // Closed, and everything kept read of it forgotten; the failure counts start
 // over. The shell never closes it (it goes with the process): for the tests.
 void close();

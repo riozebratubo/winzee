@@ -54,7 +54,7 @@ void ask_bin()
         return;
     }
     g_bin_asking = true;
-    work::run("pins: Recycle Bin state", [] {
+    const bool ran = work::run("pins: Recycle Bin state", [] {
         const HRESULT co  = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         bool          any   = false;
         bool          known = false;   // the bin answered: empty or not is what it said
@@ -92,6 +92,9 @@ void ask_bin()
             }
         });
     });
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        g_bin_asking = false;
 }
 
 LRESULT CALLBACK bin_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)

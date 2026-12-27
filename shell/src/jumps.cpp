@@ -320,7 +320,7 @@ void prefetch(HWND hwnd, const std::wstring& path)
     // The program's Start Menu shortcut, as the apps list has it: read here,
     // on the frame thread (the list is its), for the worker's fallback search.
     const std::wstring shortcut = store::widen(apps::shortcut_of_program(path));
-    work::run("jumps: read ahead", [hwnd, path, key, shortcut, max] {
+    const bool ran = work::run("jumps: read ahead", [hwnd, path, key, shortcut, max] {
         // Let go only if taken (open() below the same).
         const HRESULT            co      = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const unsigned long long started = now_filetime();
@@ -335,6 +335,15 @@ void prefetch(HWND hwnd, const std::wstring& path)
         }
         g_read_done.notify_all();
     });
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+    {
+        {
+            std::lock_guard<std::mutex> lock(g_cache_lock);
+            g_reading.erase(key);
+        }
+        g_read_done.notify_all();
+    }
 }
 
 // The window of the program at `path` that is open now, for its AppID.

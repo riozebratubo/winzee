@@ -18,8 +18,10 @@
 #include "src/store.h"
 #include "src/tasks.h"
 #include "src/toasts.h"
+#include "src/tr.h"
 #include "src/tray.h"
 #include "src/winzoo_import.h"
+#include "src/work.h"
 
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_log.h"
@@ -208,6 +210,32 @@ void end(bool relaunch)
     dil::app_window::quit();
 }
 
+// winzee.db not opened, or a damaged one set aside: what it means, told. It
+// ran as ever, kept nothing, and only the log said why. Off the frame thread:
+// the box waits for its answer.
+void tell_store_problem()
+{
+    const store::OpenProblem p = store::open_problem();
+    std::string              text;
+    if (p == store::OpenProblem::Replaced)
+        text = tr("Winzee's settings file was damaged. It was kept beside the new one, as winzee.db.damaged-..., and "
+                  "Winzee started afresh.");
+    else if (p == store::OpenProblem::Newer)
+        text = tr("Winzee's settings file was written by a newer version of Winzee. This version leaves it alone: it "
+                  "runs with its default settings, and nothing you change will be kept. Use the newer Winzee, or "
+                  "move the file away.");
+    else
+        text = tr("Winzee's settings file could not be opened. Winzee runs with its default settings, and nothing you "
+                  "change will be kept. The log says why.");
+    if (!store::folder().empty())
+        text += "\n\n" + store::folder() + "\\winzee.db";
+    work::run("app: settings file problem",
+              [text = store::widen(text), title = store::widen(tr("Winzee's settings"))] {
+                  ::MessageBoxW(nullptr, text.c_str(), title.c_str(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+              },
+              work::Lasting);
+}
+
 } // namespace
 
 void start()
@@ -246,6 +274,8 @@ void start()
     // winzee.db: the settings over their defaults, and, the
     // first time, what winzoo had. Without the file the shell still runs.
     store::open();
+    if (store::open_problem() != store::OpenProblem::None)
+        dil::after(1500, [] { tell_store_problem(); });   // once the bars are up
     steps.mark("store");
     settings::load();
     steps.mark("settings");

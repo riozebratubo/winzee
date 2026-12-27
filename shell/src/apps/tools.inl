@@ -127,7 +127,7 @@ void load_shell_tools()
     int expected = 0;
     if (!g_tools_state.compare_exchange_strong(expected, 1))
         return;
-    work::run("apps: Windows' tools read", [] {
+    const bool ran = work::run("apps: Windows' tools read", [] {
         // Let go only if taken (each worker below the same).
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::vector<ShellTool>                              tools;
@@ -181,6 +181,9 @@ void load_shell_tools()
                 refresh();
         });
     });
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        g_tools_state = 0;
 }
 
 // ...when each was last started (Unix seconds), and its score then.

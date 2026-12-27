@@ -88,7 +88,7 @@ TaskButton : Item {
     // down there -- the window after the stack's first is always nearest.
     readonly property bool columnUp: Cfg.position == BarPosition.Bottom
     function openColumn() {
-        if (btn.stack == 0 || stackMenu.opened) { return }
+        if (btn.stack == 0 || stackMenu.opened || stackMenuOwn.opened) { return }
         Tasks.unhover(btn.key)
         if (Cfg.vertical) { stackMenu.popup(0, 0) } else { stackMenu.open() }
     }
@@ -242,7 +242,10 @@ TaskButton : Item {
     property real inset: 2
 
     // Below this width only the icon is shown, centred.
-    property bool iconOnly: width < iconPx + 40
+    // On a left or right bar with "Titles on a vertical bar" off, whatever
+    // its width: decided by the width alone, a thick bar showed a stub of
+    // each title beside an icon off its centre.
+    property bool iconOnly: (btn.vertical && !Cfg.showTitlesOnVertical) || width < iconPx + 40
     property real iconPx: Math.max(16, Math.min(Cfg.appButtonIconSize.value, face.height - 12))
     property bool dimmed: btn.minimized && Cfg.showMinimizedIndicator && Cfg.minimizedIndicatorType == MinimizedIndicator.Dimmed
 
@@ -398,6 +401,8 @@ TaskButton : Item {
         ToolTip.text: btn.title
         ToolTip.visible: !Cfg.taskButtonTooltipsOff && containsMouse && (btn.iconOnly || titleText.truncated) && !Cfg.showThumbnails && btn.title != ""
                          && !btn.moved && !stackMenu.opened
+                         // Not over its own menus: the tip came up on them (as the pins', bar.dil).
+                         && !winMenu.opened && !stackMenuOwn.opened && !closeAllAsk.opened
         ToolTip.delay: Cfg.tooltipDelay.value
         // The window's thumbnail while the mouse rests here (src/thumbs.cpp);
         // a stack's column instead, for a stack.
@@ -414,8 +419,9 @@ TaskButton : Item {
             columnOpenTimer.stop()
             // A first window's button: its press is the window's, the column
             // goes. (A stack button's click decides about its own column; a
-            // drag of it closes it as the drag starts.)
-            if (stackMenu.opened && !btn.rep) { stackMenu.close() }
+            // drag of it closes it as the drag starts.) A right press opens
+            // the button's menu: the column goes for it, which it covered.
+            if (stackMenu.opened && (!btn.rep || mouse.button == Dil.RightButton)) { stackMenu.close() }
             btn.moved = false
             btn.dropDone = false
             btn.pressAt = btn.vertical ? mouse.y : mouse.x

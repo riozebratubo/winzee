@@ -23,6 +23,26 @@ void remove_from_group(const std::string& screen, int group_index, const std::st
     write(screen, list);
 }
 
+namespace {
+
+// The pin at `app` moved into the group at `group` (both places in `list`),
+// at the group's end -- once: a group that has that app already (pinned on
+// the bar too, by a list made per monitor or an older import) keeps the one
+// it has, and the pin on the bar goes. It was added a second time.
+void add_to_group(std::vector<std::string>& list, size_t group, size_t app)
+{
+    GroupToken        g    = parse_group(list[group]);
+    const std::string path = list[app];
+    if (std::none_of(g.children.begin(), g.children.end(), [&](const std::string& c) { return same_app(c, path); }))
+    {
+        g.children.push_back(path);
+        list[group] = build_group(g);
+    }
+    list.erase(list.begin() + (ptrdiff_t)app);
+}
+
+} // namespace
+
 std::vector<std::string> group_names(const std::string& screen)
 {
     std::vector<std::string> out;
@@ -58,10 +78,7 @@ void move_into_group(const std::string& screen, int app_index, const std::string
             }
     if (target >= list.size())
         return;   // no such group any more
-    GroupToken g = parse_group(list[target]);
-    g.children.push_back(list[(size_t)app_index]);
-    list[target] = build_group(g);
-    list.erase(list.begin() + app_index);
+    add_to_group(list, target, (size_t)app_index);
     write(screen, list);
 }
 
@@ -73,10 +90,7 @@ void drop_into_group(const std::string& screen, int app_index, const std::string
     group_index = locate_group(list, group_index, group_token);
     if (app_index < 0 || group_index < 0 || app_index == group_index || is_group_token(list[(size_t)app_index]))
         return;
-    GroupToken g = parse_group(list[(size_t)group_index]);
-    g.children.push_back(list[(size_t)app_index]);
-    list[(size_t)group_index] = build_group(g);
-    list.erase(list.begin() + app_index);
+    add_to_group(list, (size_t)group_index, (size_t)app_index);
     write(screen, list);
 }
 
@@ -184,7 +198,7 @@ void ask_group_icon(const std::string& screen, int index, const std::string& ask
     // its modal loop never runs inside DIL's frame. One at a time (Picker).
     if (picker_open(g_icon_picker))
         return;
-    work::run("pins: icon picker", [screen, index, token, file, at] {
+    const bool ran = work::run("pins: icon picker", [screen, index, token, file, at] {
         picker_running(g_icon_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         wchar_t buf[MAX_PATH] = {};
@@ -213,6 +227,9 @@ void ask_group_icon(const std::string& screen, int index, const std::string& ask
             write(screen, list);
         });
     }, work::Lasting);
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        picker_done(g_icon_picker);
 }
 
 void reset_group_icon(const std::string& screen, int index, const std::string& token)

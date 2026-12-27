@@ -124,6 +124,18 @@ DIL_TEST(BackupReader, what_is_broken_is_said)
     VERIFY(!read("what", v));
 }
 
+DIL_TEST(BackupReader, numbers_as_json_has_them_only)
+{
+    Json v;
+    VERIFY(read("-12.5e+2", v));
+    COMPARE(v.n, -1250.0);
+    VERIFY(read("0", v));
+    COMPARE(v.n, 0.0);
+    // What strtod takes besides: hex, infinity, not-a-number, a sign ahead.
+    for (const char* text : { "0x1A", "inf", "nan", "NaN", "+1", ".5", "1.", "1e", "-", "--1" })
+        VERIFY(!read(text, v));
+}
+
 DIL_TEST(BackupReader, something_after_the_value_is_seen)
 {
     // Two backups run together read as the first alone: the caller's check

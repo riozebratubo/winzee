@@ -66,7 +66,7 @@ void ask_pin_program(const std::string& screen)
     const std::wstring every    = store::widen(tr("Every file"));
     const std::wstring title    = store::widen(tr("Pin to the taskbar"));
     const std::wstring ok       = store::widen(tr("Pin"));
-    work::run("pins: program picker", [screen, programs, every, title, ok] {
+    const bool ran = work::run("pins: program picker", [screen, programs, every, title, ok] {
         picker_running(g_pin_picker);
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         std::wstring     chosen;
@@ -107,6 +107,9 @@ void ask_pin_program(const std::string& screen)
                     dil::log_info("winzee", "pins: %s is pinned already", path.c_str());
             });
     }, work::Lasting);
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        picker_done(g_pin_picker);
 }
 
 namespace {
@@ -241,8 +244,15 @@ void heal(std::string (*renamed)(const std::string&))
                 }
                 if (touched)
                 {
-                    t       = build_group(g);
-                    changed = true;
+                    // The app one became in the group already: once (scan.inl heal_pins).
+                    std::vector<std::string> once;
+                    for (auto& c : g.children)
+                        if (std::none_of(once.begin(), once.end(),
+                                         [&c](const std::string& have) { return store::same_path(have, c); }))
+                            once.push_back(std::move(c));
+                    g.children = std::move(once);
+                    t          = build_group(g);
+                    changed    = true;
                 }
             }
             else if (std::string now = renamed(t); !now.empty())
@@ -255,7 +265,16 @@ void heal(std::string (*renamed)(const std::string&))
         }
         if (changed)
         {
-            store::set_pins(store::BarPins, list, pins);
+            // ...and on the bar: a pin healed into an app pinned there already
+            // made two pins of it. Groups are each their own token, kept.
+            std::vector<std::string> once;
+            for (auto& t : pins)
+                if (is_group_token(t) ||
+                    std::none_of(once.begin(), once.end(), [&t](const std::string& have) {
+                        return !is_group_token(have) && store::same_path(have, t);
+                    }))
+                    once.push_back(std::move(t));
+            store::set_pins(store::BarPins, list, once);
             any = true;
         }
     }

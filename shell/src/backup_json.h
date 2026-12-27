@@ -244,15 +244,46 @@ struct Reader
         }
         else if (t.compare(p, 4, "null") == 0)
             p += 4;
-        else
+        else if ((c >= '0' && c <= '9') || (c == '-' && p + 1 < t.size() && t[p + 1] >= '0' && t[p + 1] <= '9'))
         {
-            char* end = nullptr;
-            v.n       = _strtod_l(t.c_str() + p, &end, c_numbers());
-            if (end == t.c_str() + p)
+            // A JSON number only: its span found by JSON's own grammar first
+            // (-? digits, .digits?, e[+-]digits?) and only that handed to
+            // strtod -- which, given the rest of the text, also took a hex
+            // number ("0x1A" read as 26), "inf" and "nan", none of which
+            // JSON has.
+            const size_t from   = p;
+            auto         digits = [&] {
+                const size_t was = p;
+                while (p < t.size() && t[p] >= '0' && t[p] <= '9')
+                    ++p;
+                return p > was;
+            };
+            if (t[p] == '-')
+                ++p;
+            digits();
+            if (p < t.size() && t[p] == '.')
+            {
+                ++p;
+                if (!digits())
+                    bad = true;
+            }
+            if (p < t.size() && (t[p] == 'e' || t[p] == 'E'))
+            {
+                ++p;
+                if (p < t.size() && (t[p] == '+' || t[p] == '-'))
+                    ++p;
+                if (!digits())
+                    bad = true;
+            }
+            const std::string span = t.substr(from, p - from);
+            char*             end  = nullptr;
+            v.n                    = _strtod_l(span.c_str(), &end, c_numbers());
+            if (end != span.c_str() + span.size())
                 bad = true;
             v.type = Json::Num;
-            p      = (size_t)(end - t.c_str());
         }
+        else
+            bad = true;
         return v;
     }
 };

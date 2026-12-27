@@ -71,7 +71,16 @@ void heal_pins()
                 changed = true;
             }
         if (changed)
-            store::set_pins(store::MenuPins, list, pins);
+        {
+            // The app it became pinned already (two versions' shortcuts both
+            // pinned, one removed): once, not twice.
+            std::vector<std::string> once;
+            for (auto& p : pins)
+                if (std::none_of(once.begin(), once.end(),
+                                 [&p](const std::string& have) { return store::same_path(have, p); }))
+                    once.push_back(std::move(p));
+            store::set_pins(store::MenuPins, list, once);
+        }
     }
     pins::heal(&renamed_to);
 }
@@ -228,7 +237,7 @@ void rescan()
     const bool    packages = g_rescan_packages;
     g_rescan_packages      = false;
     // What the last scan found, for the shortcuts unchanged since.
-    work::run("apps: scan", [pass, packages, previous = g_apps] {
+    const bool ran = work::run("apps: scan", [pass, packages, previous = g_apps] {
         const HRESULT co     = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         bool          missed = false;
         auto          apps   = engine::scan_apps(pass, previous, packages, &missed);
@@ -242,4 +251,12 @@ void rescan()
             scanned(std::move(apps), pass);
         });
     });
+    // Not started (no thread to be had): no scan is running, so the next
+    // change scans again -- left marked as scanning, every later one only
+    // asked for "once more after it", and none ever ran.
+    if (!ran)
+    {
+        g_scanning        = false;
+        g_rescan_packages = g_rescan_packages || packages;
+    }
 }

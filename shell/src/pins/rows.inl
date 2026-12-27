@@ -158,7 +158,7 @@ void read_later(const std::string& path)
 {
     if (!g_reading.insert(path).second)
         return;   // being read already
-    work::run("pins: shortcut read", [path] {
+    const bool ran = work::run("pins: shortcut read", [path] {
         // Let go only if taken (as shell_execute): an init that failed has
         // nothing to undo.
         const HRESULT co   = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -177,6 +177,9 @@ void read_later(const std::string& path)
             });
         });
     });
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        g_reading.erase(path);
 }
 
 const Identity& identity_of(const std::string& path)

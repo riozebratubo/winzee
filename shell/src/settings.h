@@ -21,6 +21,9 @@ enum Kind { Bool = 1, Int = 2, Color = 3, Text = 4 };
 // Reads the stored values over Cfg's declared defaults, and sets Cfg. After
 // store::open() (without a store: the defaults, and nothing is saved).
 void load();
+// load()'s last read of winzee.db failed: the values in use are the defaults,
+// not the user's (a backup made of them would pass for the user's settings).
+bool read_failed();
 
 bool        has(const char* key);
 Kind        kind(const char* key);
@@ -89,6 +92,10 @@ public:
     // take it (the outermost one commits): its pins and lists are as they
     // were, and the settings -- in use already -- are written later.
     bool finish();
+    // Whether its transaction began (winzee.db busy at that instant: no).
+    // One that did not is no batch to write under: each write would go in on
+    // its own, and "nothing of it is kept" keep some of it.
+    bool began() const;
     // Gives it up instead: nothing of it is kept. The outermost one rolls its
     // transaction back -- the settings, and whatever else was written to
     // winzee.db under it -- and the settings in use are read again from

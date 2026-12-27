@@ -137,8 +137,15 @@ void normalize_stacks()
         if (count[id] == 1)
             if (auto a = g_stackAnchor.find(id); a != g_stackAnchor.end())
             {
-                g_dissolved[id] = a->second;
-                if (a->second != key_of(h) && !WindowTracker::instance().find(hwnd_of(a->second)))
+                // The anchor's own window still open and not the one left
+                // (it was popped out, the other stays): the stack's button
+                // goes on as the window left, by that window's own key --
+                // named by the anchor, it became the popped window's row,
+                // and the window that never left grew in anew.
+                const bool anchor_left = a->second != key_of(h) &&
+                                         WindowTracker::instance().find(hwnd_of(a->second)) != nullptr;
+                g_dissolved[id] = anchor_left ? key_of(h) : a->second;
+                if (a->second != key_of(h) && !anchor_left)
                     g_heirs[key_of(h)] = a->second;
             }
     for (auto it = g_stackOf.begin(); it != g_stackOf.end();)

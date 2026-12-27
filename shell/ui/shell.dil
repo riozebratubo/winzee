@@ -78,8 +78,10 @@ Shell : Item {
         target: Host
         onSettingsAsked: {
             Host.darkTitles(Look.dark)
+            settingsWin.fitScreen()
             settingsWin.show()
             settingsWin.raise()
+            settingsWin.fitScreen()   // again on the screen it came up on
             settingsWin.requestActivate()
             SettingsUi.windowShown()   // its rows read again, its button on the bar (src/settings_ui.cpp)
         }

@@ -451,7 +451,7 @@ void read_security()
         return;
     }
     g_security_asking = true;
-    work::run("sysicons: security state", [] {
+    const bool ran = work::run("sysicons: security state", [] {
         Security        s;
         const WscHealth health =
             wsc_dll() ? reinterpret_cast<WscHealth>(::GetProcAddress(wsc_dll(), "WscGetSecurityProviderHealth")) : nullptr;
@@ -497,6 +497,9 @@ void read_security()
             }
         });
     });
+    // Not started (no thread to be had): free to be asked again.
+    if (!ran)
+        g_security_asking = false;
 }
 
 // On a thread of Windows' pool, each time the Security Center's word changes.

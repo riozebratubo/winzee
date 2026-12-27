@@ -110,7 +110,7 @@ global Cfg reflect
     readonly property IntSetting leftRightHeight: IntSetting { value: 300, min: 20, max: 600 }
     readonly property int floatX: 100
     readonly property int floatY: 100
-    readonly property IntSetting floatWidth: IntSetting { value: 400, min: 100, max: 16000 }
+    readonly property IntSetting floatWidth: IntSetting { value: 400, min: 300, max: 16000 }   // much narrower, no task button fits (bar.dil taskRoom)
     readonly property MonitorMode taskbarMonitorMode: MonitorMode.EveryMonitor
     readonly property bool showAppMenuOnAllMonitors: true
     readonly property bool showCurrentMonitorAppsOnly: true

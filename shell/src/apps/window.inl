@@ -26,6 +26,33 @@ HMONITOR monitor_named(const std::string& name)
 
 void place();
 
+// The height the menu may take on its monitor, told to the window in dp
+// (AppsMenu.roomH): the work area's (a bar that reserves its strip is out of
+// it already), less a top or bottom auto-hide bar and the menu's margin. 0
+// when the monitor is not known.
+void tell_room()
+{
+    double      room = 0;
+    MONITORINFO mi{ sizeof mi };
+    if (::GetMonitorInfoW(monitor_named(g_screen), &mi))
+    {
+        using P         = ui::BarPosition;
+        const P    pos  = ui::Cfg::position();
+        const HWND bar  = bar_window(g_screen);
+        const UINT dpi  = bar ? ::GetDpiForWindow(bar) : ::GetDpiForSystem();
+        const double r  = dpi ? dpi / 96.0 : 1.0;
+        double      hgt = mi.rcWork.bottom - mi.rcWork.top;
+        RECT        br{};
+        if (ui::Cfg::autoHide() && (pos == P::Top || pos == P::Bottom) && bar && ::GetWindowRect(bar, &br))
+            hgt -= br.bottom - br.top;
+        hgt = hgt / r - ui::Cfg::appMenuMargin().value;
+        if (hgt > 0)
+            room = std::floor(hgt);
+    }
+    if (ui::AppsMenu::roomH() != room)
+        ui::AppsMenu::set_roomH(room);
+}
+
 void stop_awaiting_show() { stop_waiting_for(kMenuTitle); }
 
 // Puts the shown menu over the bar of its monitor -- at the work area's
