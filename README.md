@@ -8,7 +8,7 @@ Winzee hides the Windows taskbar and draws its own bars in their place, one per 
 
 ## Download
 
-Get the installer here: https://github.com/riozebratubo/winzee/releases/download/1.4.1/winzee-1.4.1-setup.exe
+Get the installer here: https://github.com/riozebratubo/winzee/releases/download/1.5.0/winzee-1.5.0-setup.exe
 
 <!-- TODO: screenshot(s) here, e.g. ![Winzee](images/winzee.png) -->
 
