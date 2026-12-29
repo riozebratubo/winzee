@@ -36,6 +36,7 @@ lean on each other.
 | `store_test` | winzee.db's lists on a database of the test's own (`:memory:`): read back as written, a list with a row refused left as it was and counted, the pins' options, paths compared without case | `shell/src/store.cpp`, `shell/src/winzee.qry` |
 | `ipc_test` | the link's records: one shorter or longer than its reader knows, a `WM_COPYDATA` that is not ours, handles and coordinates at their edges | `include/winzee/ipc.h` |
 | `fuzzy_test` | the apps menu's search: folding without case or accents, the kinds of match and their order | `shell/src/engine/fuzzy.cpp` |
+| `search_golden_test` | every score of the search over a made corpus of 160,000 names and queries, as one number: a change of any score moves it (the scoring is DIL's `dil/search`, shared with other apps) | `shell/src/engine/fuzzy.cpp`, DIL's `dil/search/dil_search.h` |
 
 These are the parts of the shell that need neither Windows' desktop nor DIL's
 runtime around them: plain functions over strings and lists.

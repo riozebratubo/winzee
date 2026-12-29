@@ -14,7 +14,6 @@ using wz::backup::ImportSummary;
 using wz::backup::is_network_path;
 using wz::backup::Json;
 using wz::backup::pin_targets;
-using wz::backup::Reader;
 using wz::backup::runs_commands;
 using wz::backup::summarize;
 
@@ -33,8 +32,8 @@ std::string group(const std::string& name, const std::vector<std::string>& apps,
 
 ImportSummary summary_of(const std::string& text)
 {
-    Reader r{ text };
-    const Json root = r.value();
+    Json root;
+    wz::backup::read_json(text, root);
     return summarize(root);
 }
 

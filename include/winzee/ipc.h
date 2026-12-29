@@ -409,11 +409,14 @@ inline bool IpcRead(LPARAM lp, IpcHeader& h, const BYTE*& body, uint32_t& size)
     return true;
 }
 
-// A record of type T from a body: what is there, the rest zero.
+// A record of type T from a body: what is there, the rest zero -- not the
+// record's own defaults (T t{} alone gives those: kIpcNoEdge, kIpcKeysAll),
+// which are for the side that fills one in to send.
 template <class T>
 inline T IpcBody(const BYTE* body, uint32_t size)
 {
-    T t{};
+    T t;
+    memset(&t, 0, sizeof t);
     memcpy(&t, body, size < sizeof t ? size : sizeof t);
     return t;
 }

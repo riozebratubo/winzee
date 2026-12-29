@@ -40,12 +40,12 @@ dil_add_test(clock_format_test
 # The backup file: its JSON reader and writer, numbers and colours read
 # safely, paths written to travel (shell/src/backup_json.h).
 dil_add_test(backup_json_test
-    SOURCES  backup_json_test.cpp
+    SOURCES  backup_json_test.cpp "${DIL_ROOT}/json/dil_json.cpp"
     INCLUDES "${SHELL}")
 
 # What an import says before it is done (shell/src/backup_summary.h).
 dil_add_test(backup_summary_test
-    SOURCES  backup_summary_test.cpp
+    SOURCES  backup_summary_test.cpp "${DIL_ROOT}/json/dil_json.cpp"
     INCLUDES "${SHELL}")
 
 # A saved order brought up to what is shown (shell/src/saved_order.h).
@@ -56,6 +56,11 @@ dil_add_test(saved_order_test
 # The apps menu's search: folding and scoring (shell/src/engine/fuzzy.cpp).
 dil_add_test(fuzzy_test
     SOURCES  fuzzy_test.cpp "${SHELL}/src/engine/fuzzy.cpp"
+    INCLUDES "${SHELL}")
+
+# The search's every score over a made corpus, held to what it was.
+dil_add_test(search_golden_test
+    SOURCES  search_golden_test.cpp "${SHELL}/src/engine/fuzzy.cpp"
     INCLUDES "${SHELL}")
 
 # winzee.db's lists on a database of the test's own (shell/src/store.cpp,

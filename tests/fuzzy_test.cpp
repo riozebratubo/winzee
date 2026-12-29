@@ -110,3 +110,34 @@ DIL_TEST(Match, several_words_in_any_order)
     // One word that is nowhere: no match.
     COMPARE(score(L"Visual Studio Code", L"stu xyz", false), 0);
 }
+
+DIL_TEST(Fold, full_width_letters_are_plain)
+{
+    VERIFY(fold(L"\uFF21\uFF22\uFF23") == L"abc");
+    COMPARE(kind(L"\uFF21\uFF22\uFF23 Tool", L"abc"), 3);
+}
+
+DIL_TEST(Fold, marks_of_the_later_blocks_are_dropped)
+{
+    VERIFY(fold(L"a\u1DC4b") == L"ab");   // a mark of the supplement block
+}
+
+DIL_TEST(Match, a_letter_the_name_lacks_is_no_match)
+{
+    COMPARE(score(L"Visual Studio Code", L"vsx"), 0);
+    VERIFY(score(L"Visual Studio Code", L"vso") > 0);
+}
+
+DIL_TEST(Match, a_long_query_in_order_stays_letters_in_order)
+{
+    // Every letter at a word's start and beside the one before, the most a
+    // letter scores, with one gap so the name does not hold it as written.
+    std::wstring half, name, needle;
+    for (int i = 0; i < 150; ++i)
+        half += L"A1";
+    name   = half + L"zz" + half;
+    needle = half + half;
+    const int sc = match_score(fold_name(name), fold(needle), true);
+    VERIFY(sc > 0);
+    COMPARE(match_kind(sc), 0);
+}

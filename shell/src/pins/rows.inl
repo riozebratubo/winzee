@@ -418,19 +418,17 @@ void refresh_bar(Bar& bar)
     // Row by row, each pin by its token: a pin stepping aside for its running
     // app (or coming back) leaves the others' buttons as they are -- the
     // whole list was assigned, every pin made again at each launch and close.
-    // A token twice in a list (two empty groups of one name) is
-    // no identity: assigned then, as before.
-    auto repeats = [](const std::vector<ui::PinRow>& rows) {
-        std::unordered_set<std::string> seen;
+    // A token twice in a list (two empty groups of one name) is told by which
+    // of that token's pins it is (from Maczee): such a list was assigned.
+    auto ids = [](const std::vector<ui::PinRow>& rows) {
+        std::vector<std::string>             out;
+        std::unordered_map<std::string, int> seen;
+        out.reserve(rows.size());
         for (const auto& r : rows)
-            if (!seen.insert(r.token).second)
-                return true;
-        return false;
+            out.push_back(r.token + '\x04' + std::to_string(seen[r.token]++));
+        return out;
     };
-    if (repeats(want) || repeats(bar.rows->rows()))
-        bar.rows->assign(std::move(want));
-    else
-        sync_rows(*bar.rows, want, [](const ui::PinRow& r) -> const std::string& { return r.token; });
+    sync_rows_as(*bar.rows, want, ids(bar.rows->rows()), ids(want));
 }
 
 void refresh_all()

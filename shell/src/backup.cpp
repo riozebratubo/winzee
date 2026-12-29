@@ -549,14 +549,13 @@ std::string read_backup(const std::wstring& path, Json& root)
     bool        too_big = false;
     if (!read_file(path, text, too_big))
         return too_big ? tr("it is too large to be a Winzee backup") : tr("could not read the file");
-    Reader r{ text };
-    root = r.value();
-    // Nothing after it but spaces: two backups run together, or a backup with
-    // something else after it, read as the first object alone and passed.
-    r.ws();
-    if (r.p != text.size())
-        r.bad = true;
-    if (r.bad || root.type != Json::Obj || !root.get("winzee"))
+    // One JSON value and nothing after it but spaces (two backups run
+    // together are refused), by DIL's parser: backup_json.h read_json.
+    std::string why;
+    const bool  read = read_json(text, root, &why);
+    if (!read)
+        dil::log_info("winzee", "backup: the file is not JSON (%s)", why.c_str());
+    if (!read || root.type != Json::Obj || !root.get("winzee"))
         return tr("it is not a Winzee backup");
     // Its format a number this Winzee knows (1, 2), and its settings there:
     // anything named "winzee" passed -- a later format read as this one, and

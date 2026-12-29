@@ -1,8 +1,11 @@
-// backup.cpp's JSON reader and writer, and the pieces of its path handling
-// that need nothing of Windows' or DIL's: moved here unchanged from
-// backup.cpp so tests/ compiles and checks them (ASan, mutation
-// testing) without the shell around them. backup.cpp is their one user.
+// backup.cpp's JSON value and writer, and the pieces of its path handling
+// that need nothing of Windows' or of DIL's runtime: here so tests/ compiles
+// and checks them (ASan, mutation testing) without the shell around them.
+// backup.cpp is their one user. The file is read by DIL's JSON parser
+// (dil/json: one translation unit, no runtime under it).
 #pragma once
+
+#include "dil/json/dil_json.h"
 
 #include <locale.h>   // _create_locale (c_numbers)
 #include <stdlib.h>   // _strtod_l
@@ -17,7 +20,7 @@
 namespace wz {
 namespace backup {
 
-// ---- a small JSON reader and writer: what the file holds, nothing more
+// ---- a small JSON value and writer: what the file holds, nothing more
 
 // Numbers as JSON writes them, a '.' before the decimals, whatever locale
 // the process is in: strtod and printf follow it, and under one with a
@@ -51,242 +54,70 @@ struct Json
     }
 };
 
-struct Reader
-{
-    const std::string& t;
-    size_t             p = 0;
-    bool               bad = false;
+// ---- the file read: DIL's parser (dil/json), strict JSON and nothing else --
+// a string that is not UTF-8, a control character written raw, half a
+// surrogate pair, a number JSON has not got are each a file refused -- and
+// what it read copied into the plain value above, which is what the import
+// reads. Numbers are doubles here, whole or not (whole() makes them
+// integers, in range). A key said twice: the last one.
 
-    void ws()
+inline Json from_value(const dil::json::Value& v)
+{
+    Json j;
+    switch (v.type())
     {
-        while (p < t.size() && (t[p] == ' ' || t[p] == '\t' || t[p] == '\r' || t[p] == '\n'))
-            ++p;
+    case dil::json::Type::Null: break;
+    case dil::json::Type::Bool:
+        j.type = Json::Bool;
+        j.b    = v.to_bool();
+        break;
+    case dil::json::Type::Int:
+    case dil::json::Type::Double:
+        j.type = Json::Num;
+        j.n    = v.to_double();
+        break;
+    case dil::json::Type::String:
+        j.type = Json::Str;
+        j.s    = v.to_string();
+        break;
+    case dil::json::Type::Array:
+        j.type = Json::Arr;
+        j.a.reserve(v.size());
+        for (const dil::json::Value& e : v)
+            j.a.push_back(from_value(e));
+        break;
+    case dil::json::Type::Object:
+        j.type = Json::Obj;
+        j.o.reserve(v.size());
+        for (const auto& m : v.members())
+            j.o.emplace_back(m.first, from_value(m.second));
+        break;
     }
-    bool eat(char c)
+    return j;
+}
+
+// How deep a backup may nest: none goes past four.
+constexpr int kMaxDepth = 16;
+
+// `text` as one JSON value, and nothing after it but spaces. False when it
+// is not: `root` is then null, and `why` (when given) says where and what
+// ("3:17: expected ',' or '}'").
+inline bool read_json(const std::string& text, Json& root, std::string* why = nullptr)
+{
+    dil::json::Options opt;
+    opt.max_depth = kMaxDepth;
+    dil::json::Value v;
+    dil::json::Error err;
+    if (!dil::json::parse(text, v, &err, opt))
     {
-        ws();
-        if (p < t.size() && t[p] == c)
-        {
-            ++p;
-            return true;
-        }
+        root = Json();
+        if (why)
+            *why = err.summary();
         return false;
     }
-    static void put_utf8(std::string& out, unsigned cp)
-    {
-        if (cp < 0x80)
-            out += (char)cp;
-        else if (cp < 0x800)
-        {
-            out += (char)(0xC0 | (cp >> 6));
-            out += (char)(0x80 | (cp & 0x3F));
-        }
-        else if (cp < 0x10000)
-        {
-            out += (char)(0xE0 | (cp >> 12));
-            out += (char)(0x80 | ((cp >> 6) & 0x3F));
-            out += (char)(0x80 | (cp & 0x3F));
-        }
-        else
-        {
-            out += (char)(0xF0 | (cp >> 18));
-            out += (char)(0x80 | ((cp >> 12) & 0x3F));
-            out += (char)(0x80 | ((cp >> 6) & 0x3F));
-            out += (char)(0x80 | (cp & 0x3F));
-        }
-    }
-    // Four hex digits, exactly: strtoul took a sign, spaces or "0x", and
-    // stopped at the first other character, so "\u12zz" read as U+0012 with
-    // the file passed as good.
-    unsigned hex4()
-    {
-        if (p + 4 > t.size())
-        {
-            bad = true;
-            return 0;
-        }
-        unsigned v = 0;
-        for (int k = 0; k < 4; ++k)
-        {
-            const char c = t[p + k];
-            const int  d = c >= '0' && c <= '9'   ? c - '0'
-                           : c >= 'a' && c <= 'f' ? c - 'a' + 10
-                           : c >= 'A' && c <= 'F' ? c - 'A' + 10
-                                                  : -1;
-            if (d < 0)
-            {
-                bad = true;
-                return 0;
-            }
-            v = v * 16 + (unsigned)d;
-        }
-        p += 4;
-        return v;
-    }
-    std::string str()
-    {
-        std::string out;
-        if (!eat('"'))
-        {
-            bad = true;
-            return out;
-        }
-        while (p < t.size() && t[p] != '"')
-        {
-            char c = t[p++];
-            if (c != '\\')
-            {
-                out += c;
-                continue;
-            }
-            if (p >= t.size())
-                break;
-            char e = t[p++];
-            switch (e)
-            {
-            case 'n': out += '\n'; break;
-            case 't': out += '\t'; break;
-            case 'r': out += '\r'; break;
-            case 'b': out += '\b'; break;
-            case 'f': out += '\f'; break;
-            case 'u':
-            {
-                unsigned cp = hex4();
-                if (cp >= 0xD800 && cp < 0xDC00)
-                {
-                    // A high surrogate: paired only with a low one that
-                    // follows; anything else leaves it unpaired, and the
-                    // \u after it is read as its own escape.
-                    unsigned lo = 0;
-                    if (p + 6 <= t.size() && t[p] == '\\' && t[p + 1] == 'u')
-                    {
-                        const size_t back = p;
-                        p += 2;
-                        lo = hex4();
-                        if (lo < 0xDC00 || lo > 0xDFFF)
-                        {
-                            p  = back;
-                            lo = 0;
-                        }
-                    }
-                    cp = lo ? 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00) : 0xFFFD;
-                }
-                else if (cp >= 0xDC00 && cp <= 0xDFFF)
-                    cp = 0xFFFD;   // a low surrogate on its own
-                put_utf8(out, cp);
-                break;
-            }
-            default: out += e; break;   // \" \\ \/
-            }
-        }
-        if (p >= t.size())
-            bad = true;
-        else
-            ++p;
-        return out;
-    }
-    Json value(int depth = 0)
-    {
-        Json v;
-        ws();
-        if (p >= t.size() || depth > 16)
-        {
-            bad = true;
-            return v;
-        }
-        char c = t[p];
-        if (c == '{')
-        {
-            ++p;
-            v.type = Json::Obj;
-            if (eat('}'))
-                return v;
-            do
-            {
-                std::string k = str();
-                if (!eat(':'))
-                {
-                    bad = true;
-                    return v;
-                }
-                v.o.emplace_back(std::move(k), value(depth + 1));
-            } while (!bad && eat(','));
-            if (!eat('}'))
-                bad = true;
-        }
-        else if (c == '[')
-        {
-            ++p;
-            v.type = Json::Arr;
-            if (eat(']'))
-                return v;
-            do
-                v.a.push_back(value(depth + 1));
-            while (!bad && eat(','));
-            if (!eat(']'))
-                bad = true;
-        }
-        else if (c == '"')
-        {
-            v.type = Json::Str;
-            v.s    = str();
-        }
-        else if (t.compare(p, 4, "true") == 0)
-        {
-            v.type = Json::Bool;
-            v.b    = true;
-            p += 4;
-        }
-        else if (t.compare(p, 5, "false") == 0)
-        {
-            v.type = Json::Bool;
-            p += 5;
-        }
-        else if (t.compare(p, 4, "null") == 0)
-            p += 4;
-        else if ((c >= '0' && c <= '9') || (c == '-' && p + 1 < t.size() && t[p + 1] >= '0' && t[p + 1] <= '9'))
-        {
-            // A JSON number only: its span found by JSON's own grammar first
-            // (-? digits, .digits?, e[+-]digits?) and only that handed to
-            // strtod -- which, given the rest of the text, also took a hex
-            // number ("0x1A" read as 26), "inf" and "nan", none of which
-            // JSON has.
-            const size_t from   = p;
-            auto         digits = [&] {
-                const size_t was = p;
-                while (p < t.size() && t[p] >= '0' && t[p] <= '9')
-                    ++p;
-                return p > was;
-            };
-            if (t[p] == '-')
-                ++p;
-            digits();
-            if (p < t.size() && t[p] == '.')
-            {
-                ++p;
-                if (!digits())
-                    bad = true;
-            }
-            if (p < t.size() && (t[p] == 'e' || t[p] == 'E'))
-            {
-                ++p;
-                if (p < t.size() && (t[p] == '+' || t[p] == '-'))
-                    ++p;
-                if (!digits())
-                    bad = true;
-            }
-            const std::string span = t.substr(from, p - from);
-            char*             end  = nullptr;
-            v.n                    = _strtod_l(span.c_str(), &end, c_numbers());
-            if (end != span.c_str() + span.size())
-                bad = true;
-            v.type = Json::Num;
-        }
-        else
-            bad = true;
-        return v;
-    }
-};
+    root = from_value(v);
+    return true;
+}
 
 inline void quote(std::string& j, const std::string& s)
 {

@@ -8,7 +8,7 @@ Winzee hides the Windows taskbar and draws its own bars in their place, one per 
 
 ## Download
 
-Get the installer here: https://github.com/riozebratubo/winzee/releases/download/1.3.0/winzee-1.3.0-setup.exe
+Get the installer here: https://github.com/riozebratubo/winzee/releases/download/1.4.1/winzee-1.4.1-setup.exe
 
 <!-- TODO: screenshot(s) here, e.g. ![Winzee](images/winzee.png) -->
 
@@ -183,5 +183,5 @@ If you like Winzee and want to support its development, you can buy me a coffee.
 ## Check out my other projects
 
 - [Maczee](https://github.com/riozebratubo/maczee): a lightweight taskbar for macOS
-- [Filo](https://github.com/riozebratubo/filo): a fast, lean file explorer for Windows
+- [Filo](https://github.com/riozebratubo/filo): a fast, lean file explorer for Windows, Linux and macOS
 - [Tilecopy](https://github.com/riozebratubo/tilecopy): a local delta file copy tool for Windows that supports folders and raw drives

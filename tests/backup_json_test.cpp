@@ -13,7 +13,6 @@
 
 using wz::backup::Json;
 using wz::backup::Place;
-using wz::backup::Reader;
 
 namespace {
 
@@ -21,10 +20,7 @@ namespace {
 // it but spaces.
 bool read(const std::string& text, Json& out)
 {
-    Reader r{ text };
-    out = r.value();
-    r.ws();
-    return !r.bad && r.p == text.size();
+    return wz::backup::read_json(text, out);
 }
 
 std::string quoted(const std::string& s)
@@ -93,16 +89,12 @@ DIL_TEST(BackupReader, unicode_escapes_become_utf8)
     COMPARE(v.s, std::string("\xE2\x82\xAC"));               // upper-case hex digits too
 }
 
-DIL_TEST(BackupReader, a_surrogate_on_its_own_is_replaced)
+DIL_TEST(BackupReader, half_a_surrogate_pair_is_refused)
 {
     Json v;
-    VERIFY(read(R"("\ud83d")", v));
-    COMPARE(v.s, std::string("\xEF\xBF\xBD"));               // U+FFFD
-    VERIFY(read(R"("\ude00x")", v));
-    COMPARE(v.s, std::string("\xEF\xBF\xBDx"));
-    // A high one followed by an escape that is no low one: both read, each for itself.
-    VERIFY(read(R"("\ud83d\u0041")", v));
-    COMPARE(v.s, std::string("\xEF\xBF\xBD" "A"));
+    VERIFY(!read(R"("\ud83d")", v));
+    VERIFY(!read(R"("\ude00x")", v));
+    VERIFY(!read(R"("\ud83d\u0041")", v));
 }
 
 DIL_TEST(BackupReader, hex_digits_exactly)
@@ -111,6 +103,44 @@ DIL_TEST(BackupReader, hex_digits_exactly)
     VERIFY(!read(R"("\u12zz")", v));
     VERIFY(!read(R"("\u+123")", v));
     VERIFY(!read(R"("\u12")", v));
+}
+
+DIL_TEST(BackupReader, strict_json_only)
+{
+    Json v;
+    VERIFY(!read("\"\xC3\x28\"", v));          // not UTF-8
+    VERIFY(!read("\"\xED\xA0\x80\"", v));      // a surrogate written as UTF-8
+    VERIFY(!read("\"a\tb\"", v));              // a control character written raw
+    VERIFY(!read(R"("\q")", v));                // an escape JSON has not got
+    VERIFY(!read("01", v));                     // a leading zero
+    VERIFY(!read("[1, 2,]", v));                // a comma with nothing after it
+    VERIFY(!read("{ \"a\": 1 } // why", v));    // a comment
+    VERIFY(read("\xEF\xBB\xBF{}", v));          // a byte order mark, as Notepad saves one
+    COMPARE((int)v.type, (int)Json::Obj);
+}
+
+DIL_TEST(BackupReader, a_key_said_twice_is_its_last)
+{
+    Json root;
+    VERIFY(read(R"({ "a": 1, "b": 2, "a": 3 })", root));
+    COMPARE(root.o.size(), (size_t)2);
+    COMPARE(root.get("a")->n, 3.0);
+}
+
+DIL_TEST(BackupReader, why_it_is_refused_is_said)
+{
+    Json        v;
+    std::string why;
+    VERIFY(!wz::backup::read_json("{ \"a\": 1\n  \"b\": 2 }", v, &why));
+    VERIFY(why.compare(0, 2, "2:") == 0);       // the line it stopped at
+    COMPARE((int)v.type, (int)Json::Null);
+}
+
+DIL_TEST(BackupReader, a_whole_number_past_a_double_is_still_a_number)
+{
+    Json v;
+    VERIFY(read("12345678901234567890123", v));
+    COMPARE((int)v.type, (int)Json::Num);
 }
 
 DIL_TEST(BackupReader, what_is_broken_is_said)
@@ -150,7 +180,9 @@ DIL_TEST(BackupReader, nesting_has_an_end)
 {
     Json v;
     VERIFY(read(std::string(10, '[') + std::string(10, ']'), v));
+    VERIFY(read(std::string(16, '[') + std::string(16, ']'), v));
     // Past what any backup holds: refused, not followed down the stack.
+    VERIFY(!read(std::string(17, '[') + std::string(17, ']'), v));
     VERIFY(!read(std::string(200, '[') + std::string(200, ']'), v));
 }
 

@@ -10,6 +10,10 @@
 // says otherwise (a stack's task button, whose key is its first window's and
 // changes as that one closes: tasks.cpp). Two rows the same but for their
 // keys are one row, changed -- its delegate kept. Unique in `want` too.
+//
+// sync_rows_as takes the identities already made, one per row of the model
+// and of `want`: for rows whose identity is not the row's alone (a pin's
+// token, which a list may hold twice, and its occurrence: pins/rows.inl).
 #pragma once
 
 #include "dil/runtime/dil_model.h"
@@ -31,25 +35,25 @@ struct RowKey
     }
 };
 
-template <class Row, class Same = RowKey>
-void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same same = {})
+// `ids`: the model's rows' identities, in its order; `want_ids`: want's.
+template <class Row>
+void sync_rows_as(dil::VecModel<Row>& model, const std::vector<Row>& want, std::vector<std::string> ids,
+                  const std::vector<std::string>& want_ids)
 {
     // A wholly new list (a search typed, nothing in common): one assign() is
     // one notice and far fewer than hundreds of row changes.
-    std::unordered_set<std::string> have_keys;
-    for (const auto& r : model.rows())
-        have_keys.insert(same(r));
     {
-        size_t common = 0;
-        for (const auto& w : want)
-            common += have_keys.count(same(w));
-        // Assigned whole, one notice, when row by row would cost a notice
-        // for nearly every row: an empty model (the apps list's first fill, a
-        // search after one that found nothing), and a list nearly new -- less
-        // than a quarter of the shorter list in common (a search typed on,
-        // one hit of sixty kept). Measured by the shorter list, so a folder
-        // opened or closed and a category's switch, which keep every row of
-        // the short side, go row by row.
+        const std::unordered_set<std::string> have_keys(ids.begin(), ids.end());
+        size_t                                common = 0;
+        for (const auto& w : want_ids)
+            common += have_keys.count(w);
+        // An empty model too (the apps list's first fill, a search after one
+        // that found nothing): it went on to insert every row, a notice each.
+        // Nearly new as well: less than a quarter of the shorter list in
+        // common (a search typed on, one hit of sixty kept) cost a notice for
+        // almost every row of both -- assigned too. By the
+        // shorter list: a folder opened or closed, a category's switch, keep
+        // every row of the short side, and go row by row as before.
         if (common * 4 < std::min(model.rows().size(), want.size()) || common == 0)
         {
             if (!model.rows().empty() || !want.empty())
@@ -62,39 +66,34 @@ void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same sam
     // but a list not kept up for a while -- a bar whose monitor was away --
     // may hold rows that are the same by now): only the first is matched.
     {
-        std::unordered_set<std::string> want_keys;
-        for (const auto& w : want)
-            want_keys.insert(same(w));
-        std::unordered_map<std::string, int> first;   // identity -> its first row
-        const auto&                          have = model.rows();
-        for (int i = 0; i < (int)have.size(); ++i)
-            first.emplace(same(have[(size_t)i]), i);
-        for (int i = (int)have.size() - 1; i >= 0; --i)
+        const std::unordered_set<std::string> want_keys(want_ids.begin(), want_ids.end());
+        std::unordered_map<std::string, int>  first;   // identity -> its first row
+        for (int i = 0; i < (int)ids.size(); ++i)
+            first.emplace(ids[(size_t)i], i);
+        for (int i = (int)ids.size() - 1; i >= 0; --i)
         {
-            const std::string id = same(model.rows()[(size_t)i]);
+            const std::string& id = ids[(size_t)i];
             if (!want_keys.count(id) || first[id] != i)
+            {
                 model.remove(i);
+                ids.erase(ids.begin() + i);
+            }
         }
     }
-    // What the model holds now, by identity, in its order (kept in step with
-    // the model below), and each wanted row's place in it (-1: new).
-    std::vector<std::string> ids;
-    ids.reserve(want.size());
+    // What the model holds now, by identity, in its order (`ids`, kept in
+    // step with the model below), and each wanted row's place in it (-1: new).
     std::unordered_map<std::string, int> place;
-    for (const auto& r : model.rows())
-    {
-        place.emplace(same(r), (int)ids.size());
-        ids.push_back(same(r));
-    }
+    for (int i = 0; i < (int)ids.size(); ++i)
+        place.emplace(ids[(size_t)i], i);
     std::vector<int> old(want.size(), -1);
     for (size_t j = 0; j < want.size(); ++j)
-        if (auto p = place.find(same(want[j])); p != place.end())
+        if (auto p = place.find(want_ids[j]); p != place.end())
             old[j] = p->second;
     // The rows that stay where they are: the longest run of wanted rows whose
     // old places rise (patience sorting, O(n log n)). Every other row is
-    // moved once, to its place -- the fewest moves there can be: a button
-    // dragged from the front to the end is one move, not one for every
-    // button it passed.
+    // moved once, to its place -- the fewest moves there can be. Each row out
+    // of place was moved before, one at a time, so a button dragged from the
+    // front to the end moved every button it passed.
     std::vector<char> stays(want.size(), 0);
     {
         std::vector<int> tails;            // want index ending the best run of each length
@@ -124,14 +123,12 @@ void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same sam
     // Then each wanted row, in order, right after the one before it: a row
     // that stays is found further on; one that moves is moved there; a new
     // one is inserted there. The rows that stay are always after the last one
-    // placed, so the model ends as `want`. (A row that stays may be found
-    // past last + 1: the rows it passes, moved later, are then before `last`
-    // -- which is why a row to move is looked for from the top.)
+    // placed, so the model ends as `want`.
     int last = -1;   // the place of the last wanted row dealt with
     for (size_t j = 0; j < want.size(); ++j)
     {
-        const std::string id = same(want[j]);
-        int               at = -1;
+        const std::string& id = want_ids[j];
+        int                at = -1;
         if (stays[j])
         {
             for (int i = last + 1; i < (int)ids.size(); ++i)
@@ -175,6 +172,20 @@ void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same sam
     // identity, which the caller must not do).
     for (int i = (int)model.rows().size() - 1; i >= (int)want.size(); --i)
         model.remove(i);
+}
+
+template <class Row, class Same = RowKey>
+void sync_rows(dil::VecModel<Row>& model, const std::vector<Row>& want, Same same = {})
+{
+    // Each row's identity made once (`same` may look it up: a stack's anchor).
+    std::vector<std::string> ids, want_ids;
+    ids.reserve(model.rows().size());
+    for (const auto& r : model.rows())
+        ids.push_back(same(r));
+    want_ids.reserve(want.size());
+    for (const auto& w : want)
+        want_ids.push_back(same(w));
+    sync_rows_as(model, want, std::move(ids), want_ids);
 }
 
 } // namespace wz
