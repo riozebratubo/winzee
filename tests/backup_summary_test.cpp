@@ -164,6 +164,16 @@ DIL_TEST(ImportSummary, names_of_the_files_own)
     VERIFY(s.has_warnings());
 }
 
+DIL_TEST(ImportSummary, parameters_of_the_files_own)
+{
+    const ImportSummary s = summary_of(R"({ "winzee": 2,
+        "pinParams": { "C:\\x\\app.exe": "--run \"a b\"", "C:\\y.exe": "", "C:\\z.exe": 5 } })");
+    COMPARE(s.params.size(), (size_t)1);
+    COMPARE(s.params[0].first, std::string("C:\\x\\app.exe"));
+    COMPARE(s.params[0].second, std::string("--run \"a b\""));
+    VERIFY(s.has_warnings());
+}
+
 DIL_TEST(ImportSummary, the_system_options_it_sets)
 {
     const ImportSummary s = summary_of(R"({ "winzee": 2,

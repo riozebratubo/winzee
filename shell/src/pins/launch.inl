@@ -19,16 +19,17 @@ void open_folder_ourselves(const std::wstring& folder, HMONITOR on, int ticket)
 
 void launch_pin(const std::string& path, const std::string& screen)
 {
-    launch(path, screen, store::pin_open_in(path), store::pin_place(path));
+    launch(path, screen, store::pin_open_in(path), store::pin_place(path), store::pin_params(path));
 }
 
 void launch(const std::string& path, const std::string& screen, const std::string& open_in_utf8,
-            const std::string& place_name)
+            const std::string& place_name, const std::string& params_utf8)
 {
     std::wstring file = store::widen(path);
     if (file.empty())
         return;
     const std::wstring open_in = store::widen(open_in_utf8);
+    const std::wstring params  = expand(store::widen(params_utf8));   // as a shortcut's own are
     const Place        place   = parse_place(place_name);
     const int          show    = place == Place::Max ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
     // Whatever shows the window may take the foreground: the shell had the
@@ -65,7 +66,10 @@ void launch(const std::string& path, const std::string& screen, const std::strin
     // -- no explorer.exe started, which would hand the window over and quit --
     // and made by it on the bar's monitor (the record says which; the move
     // after the launch then finds it in place).
-    if (!folder.empty() &&
+    // explorer.exe with parameters ("/select,C:\a.txt"): started, as they say
+    // what it opens. A folder itself takes none.
+    const bool explorer_with = folder != file && !params.empty();
+    if (!folder.empty() && !explorer_with &&
         link::open_folder(folder, on, [folder, on, ticket] { open_folder_ourselves(folder, on, ticket); }))
     {
         store::note_launch(path);
@@ -81,7 +85,7 @@ void launch(const std::string& path, const std::string& screen, const std::strin
     // The launch counted (the apps menu's most used) only once it started:
     // a failed one counted too. On the frame thread, as winzee.db is used.
     auto started = [path] { dil::post([path] { store::note_launch(path); }); };
-    work::run("pins: launch", [file, on, ask_folder, started, open_in, show, ticket] {
+    work::run("pins: launch", [file, on, ask_folder, started, open_in, params, show, ticket] {
         if (ask_folder && is_folder(file))
         {
             dil::post([file, on, started, ticket] {
@@ -104,7 +108,7 @@ void launch(const std::string& path, const std::string& screen, const std::strin
             return;
         }
         Started proc;
-        if (shell_execute(file, on, open_in, show, &proc))
+        if (shell_execute(file, on, open_in, show, &proc, params))
         {
             started();
             if (proc.pid)

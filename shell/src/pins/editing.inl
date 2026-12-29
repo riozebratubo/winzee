@@ -207,6 +207,12 @@ void carry_options(const std::string& was, const std::string& now)
             store::set_pin_name(now, name);
         store::set_pin_name(was, {});
     }
+    if (const std::string params = store::pin_params(was); !params.empty())
+    {
+        if (store::pin_params(now).empty())
+            store::set_pin_params(now, params);
+        store::set_pin_params(was, {});
+    }
 }
 
 } // namespace

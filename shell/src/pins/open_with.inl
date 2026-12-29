@@ -234,11 +234,12 @@ bool open_with(const std::string& path, const std::string& files_utf8, const std
     start_placing(moving_off() ? nullptr : on, true, launch_owner(path), place, path);
     const int          ticket  = g_placing.ticket;
     const std::wstring open_in = store::widen(store::pin_open_in(path));
+    const std::wstring own     = expand(store::widen(store::pin_params(path)));   // the pin's "Parameters"
     // Laid out maximized: asked to open so, as launch() does -- with the
     // shortcut's own show command, it showed at its size a moment before the
     // hold maximized it.
     const bool maximized = place == Place::Max;
-    work::run("pins: open files with", [path, pin, files, on, open_in, maximized, ticket] {
+    work::run("pins: open files with", [path, pin, files, on, open_in, own, maximized, ticket] {
         const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         OpenWith o;
         bool     ok = false;
@@ -248,7 +249,10 @@ bool open_with(const std::string& path, const std::string& files_utf8, const std
             ok = activate_for_files(o.aumid, files);
         else
         {
+            // The shortcut's own, the pin's, then the files.
             std::wstring params = o.args;
+            if (!own.empty())
+                params += (params.empty() ? L"" : L" ") + own;
             for (const auto& f : files)
             {
                 if (!params.empty())

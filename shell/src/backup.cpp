@@ -414,6 +414,19 @@ std::string export_to(const std::wstring& path)
         }
         j += firstOpt ? "}" : "\n  }";
     }
+    j += ",\n  \"pinParams\": {";   // a pinned app's Options: its parameters, as typed
+    {
+        bool firstOpt = true;
+        for (const auto& [path, params] : store::all_pin_params())
+        {
+            j += firstOpt ? "\n    " : ",\n    ";
+            firstOpt = false;
+            quote(j, portable(path));
+            j += ": ";
+            quote(j, params);
+        }
+        j += firstOpt ? "}" : "\n  }";
+    }
     j += ",\n  \"trayOrder\": ";
     string_list(j, store::tray_order(), "  ");
     j += ",\n  \"trayHidden\": ";   // in the overflow
@@ -633,6 +646,10 @@ std::string warning_text(const ImportSummary& s)
     for (const auto& [name, path] : s.named)
         named.push_back(name + "  =  " + path);
     add(tr("Pins shown under a name the file gives them, and what each really starts:"), named);
+    std::vector<std::string> with;
+    for (const auto& [path, params] : s.params)
+        with.push_back(path + "  " + params);
+    add(tr("Pinned apps the file starts with parameters:"), with);
     return out;
 }
 
@@ -749,6 +766,15 @@ std::string import_backup(const Json& root)
                 if (v.type == Json::Str && !v.s.empty())
                     names[here(path)] = v.s;
         store::set_pin_names(names);
+    }
+    // And their parameters.
+    {
+        std::map<std::string, std::string> params;
+        if (const Json* opts = root.get("pinParams"); opts && opts->type == Json::Obj)
+            for (const auto& [path, v] : opts->o)
+                if (v.type == Json::Str && !v.s.empty())
+                    params[here(path)] = v.s;
+        store::set_all_pin_params(params);
     }
     // The launch history: kept as it is when the backup predates it.
     if (const Json* ls = root.get("launches"); ls && ls->type == Json::Obj)

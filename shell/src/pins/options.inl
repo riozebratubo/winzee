@@ -68,6 +68,9 @@ int         g_options_ticket = 0;
 // (The same question as drive_or_unc, above: one rule for both.)
 bool on_disk_path(const std::wstring& f) { return drive_or_unc(f); }
 
+// A packaged app: it starts in no folder of the caller's, but takes parameters.
+bool packaged_app(const std::wstring& f) { return _wcsnicmp(f.c_str(), L"shell:AppsFolder\\", 17) == 0; }
+
 // Where a pin starts when no "Open in" is set, and whether one can be set:
 // a program's or a document's folder; a shortcut's Start in, else its
 // target's folder. Not for a folder, a packaged app or a shell name, which
@@ -148,22 +151,24 @@ void ask_options(const std::string& path)
     // The default folder is learned by the worker below; until then, a file's own folder.
     const std::wstring file = store::widen(path);
     ui::Pins::optionsAsked(g_options_ticket, tr_args("%1 - Options", { name_of(path) }), name_of(path),
-                           g_options_default_name, store::pin_open_in(path), place_index(store::pin_place(path)),
-                           ends_with_lnk(file) ? std::string() : store::narrow(folder_of(file)), on_disk_path(file));
+                           g_options_default_name, store::pin_params(path), store::pin_open_in(path), place_index(store::pin_place(path)),
+                           ends_with_lnk(file) ? std::string() : store::narrow(folder_of(file)), on_disk_path(file),
+                           on_disk_path(file) || packaged_app(file));
     work::run("pins: shortcut folder read", [ticket = g_options_ticket, file] {
         const HRESULT     co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         const OpenInFacts f  = open_in_facts(file);
         if (SUCCEEDED(co))
             ::CoUninitialize();
-        dil::post([ticket, dflt = store::narrow(f.dflt), can = f.can] {
+        dil::post([ticket, dflt = store::narrow(f.dflt), can = f.can, params = f.can || packaged_app(file)] {
             if (g_options_ticket != ticket)
                 return;   // the window was closed or opened for another pin meanwhile
-            ui::Pins::optionsFolderLearned(ticket, dflt, can);
+            ui::Pins::optionsFolderLearned(ticket, dflt, can, params);
         });
     });
 }
 
-void options_answered(int ticket, bool ok, const std::string& name, const std::string& open_in, int place)
+void options_answered(int ticket, bool ok, const std::string& name, const std::string& params,
+                      const std::string& open_in, int place)
 {
     if (ticket != g_options_ticket)
         return;   // an ask no longer open
@@ -184,6 +189,16 @@ void options_answered(int ticket, bool ok, const std::string& name, const std::s
         dil::log_info("winzee", "pins: %s is named %s", path.c_str(), own.empty() ? "by default" : own.c_str());
         refresh_all();
         apps::refresh_icons();   // the apps menu's pin of it shows the same name
+    }
+    // As typed, the blanks around it off. Not written to the log: it may hold
+    // a password or a key.
+    const size_t      p0   = params.find_first_not_of(" \t\r\n");
+    const size_t      p1   = params.find_last_not_of(" \t\r\n");
+    const std::string with = p0 == std::string::npos ? std::string() : params.substr(p0, p1 - p0 + 1);
+    if (with != store::pin_params(path))
+    {
+        store::set_pin_params(path, with);
+        dil::log_info("winzee", "pins: %s starts with %s", path.c_str(), with.empty() ? "no parameters" : "parameters of its own");
     }
     // Trimmed, without a trailing '\' (but "C:\" kept), quotes dropped (a
     // path pasted from "Copy as path").

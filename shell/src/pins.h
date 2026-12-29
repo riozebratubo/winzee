@@ -47,11 +47,12 @@ std::string monitor_list(store::PinList list, const std::string& screen);
 // openAppsOnSameMonitor on, the app is asked to open there.
 // `open_in`: the folder it starts in, "" for its own (its program's folder,
 // or a shortcut's Start in). `place`: its window layout (store::pin_place),
-// "" as the app places it.
+// "" as the app places it. `params`: what it is started with (after a
+// shortcut's own), its %VAR%s expanded.
 void launch(const std::string& path, const std::string& screen = {}, const std::string& open_in = {},
-            const std::string& place = {});
+            const std::string& place = {}, const std::string& params = {});
 // A pinned app (a bar pin, an app of a pinned group): launched with its
-// options (store::pin_open_in, store::pin_place; its Options window).
+// options (store::pin_open_in, pin_place, pin_params; its Options window).
 void launch_pin(const std::string& path, const std::string& screen = {});
 // A folder (a path or a parsing name, "::{...}") opened as a pinned folder
 // is: a new window of the shell's Explorer through winzee.dll, on the bar's
@@ -179,13 +180,14 @@ void remove_from_group(const std::string& screen, int group_index, const std::st
 // A pinned app's Options window (ui/pinoptions.dil; Pins.optionsAsked):
 // opened for the path it is pinned as (a bar pin, an app of a group). Its
 // options: "Name", its display name (one left as the default, or emptied, is
-// saved as none); "Open in", the folder it starts in ("" for its own); "Window",
+// saved as none); "Parameters", what it is started with; "Open in", the folder it starts in ("" for its own); "Window",
 // its window's layout (`place`, the drop-down's index: as it opens,
 // maximized, left/right/top/bottom half). options_answered() is its OK (ok)
 // or Cancel; browse_open_in() is Windows' folder picker, its pick handed back
 // as Pins.openInBrowsed. All by the ask's ticket, as the name window's.
 void ask_options(const std::string& path);
-void options_answered(int ticket, bool ok, const std::string& name, const std::string& open_in, int place);
+void options_answered(int ticket, bool ok, const std::string& name, const std::string& params,
+                      const std::string& open_in, int place);
 void browse_open_in(int ticket, const std::string& start);
 
 // Rows made again (their icon sources too): after "Rebuild icon cache".

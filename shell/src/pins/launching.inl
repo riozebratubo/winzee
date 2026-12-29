@@ -388,8 +388,9 @@ bool ends_with_lnk(const std::wstring& file)
 // in"): loaded, its working folder changed in memory only -- the file is
 // left as it is -- and opened through its own default command, so its
 // arguments, AppUserModelID and "run as administrator" stay its own. COM
-// is up on the calling thread. False when it could not be opened so.
-bool open_link_in(const std::wstring& lnk, const std::wstring& dir, IUnknown* site, int show)
+// is up on the calling thread. `params` go after its arguments, as
+// ShellExecuteEx hands them on. False when it could not be opened so.
+bool open_link_in(const std::wstring& lnk, const std::wstring& dir, IUnknown* site, int show, const std::wstring& params)
 {
     IShellLinkW* link = nullptr;
     if (FAILED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link))) || !link)
@@ -417,6 +418,7 @@ bool open_link_in(const std::wstring& lnk, const std::wstring& dir, IUnknown* si
                 ici.lpVerb       = id != (UINT)-1 ? MAKEINTRESOURCEA(id - 1) : "open";
                 ici.lpVerbW      = id != (UINT)-1 ? MAKEINTRESOURCEW(id - 1) : L"open";
                 ici.lpDirectoryW = dir.c_str();
+                ici.lpParametersW = params.empty() ? nullptr : params.c_str();
                 ici.nShow        = show;
                 ok               = SUCCEEDED(cm->InvokeCommand(reinterpret_cast<CMINVOKECOMMANDINFO*>(&ici)));
             }
@@ -440,9 +442,10 @@ bool open_link_in(const std::wstring& lnk, const std::wstring& dir, IUnknown* si
 // open on (the launch's site), or null. `open_in`: the folder it starts in
 // (a pin's option), "" for its own. `show`: SW_SHOWMAXIMIZED for a pin laid
 // out maximized (an app that takes Windows' hint opens so at once; the
-// window is maximized after it shows either way).
+// window is maximized after it shows either way). `params`: what it is
+// started with; a shortcut's handler puts them after the shortcut's own.
 bool shell_execute(const std::wstring& file, HMONITOR on, const std::wstring& open_in = {},
-                   int show = SW_SHOWNORMAL, Started* started = nullptr)
+                   int show = SW_SHOWNORMAL, Started* started = nullptr, const std::wstring& params = {})
 {
     // Let go only if taken here: a caller with COM of its own keeps it.
     const HRESULT co = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
@@ -475,7 +478,8 @@ bool shell_execute(const std::wstring& file, HMONITOR on, const std::wstring& op
         if (ends_with_lnk(file))
         {
             LaunchSite* lsite = on ? new LaunchSite(on) : nullptr;
-            const bool  ok    = open_link_in(file, open_dir, lsite ? static_cast<IServiceProvider*>(lsite) : nullptr, show);
+            const bool  ok    = open_link_in(file, open_dir, lsite ? static_cast<IServiceProvider*>(lsite) : nullptr, show,
+                                             params);
             if (lsite)
                 lsite->Release();
             if (ok)
@@ -504,6 +508,7 @@ bool shell_execute(const std::wstring& file, HMONITOR on, const std::wstring& op
     sei.hInstApp     = reinterpret_cast<HINSTANCE>(static_cast<IServiceProvider*>(site));
     sei.lpVerb       = nullptr;
     sei.lpFile       = file.c_str();
+    sei.lpParameters = params.empty() ? nullptr : params.c_str();
     sei.lpDirectory  = use_dir ? dir.c_str() : nullptr;
     sei.nShow        = show;
     // A shell item by its parsing name ("::{26EE0668-...}\..."; Windows'

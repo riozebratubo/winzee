@@ -79,6 +79,12 @@ std::string                        pin_name(const std::string& path);
 void                               set_pin_name(const std::string& path, const std::string& name);
 std::map<std::string, std::string> pin_names();
 void                               set_pin_names(const std::map<std::string, std::string>& all);
+// The parameters it is started with ("Parameters" in its Options), as typed:
+// "" none. The same shape again.
+std::string                        pin_params(const std::string& path);
+void                               set_pin_params(const std::string& path, const std::string& params);
+std::map<std::string, std::string> all_pin_params();
+void                               set_all_pin_params(const std::map<std::string, std::string>& all);
 
 // The tray icons' order, keys "exeName|uID".
 std::vector<std::string> tray_order();

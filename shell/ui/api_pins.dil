@@ -116,16 +116,18 @@ global Pins controller
     // drop-down's index (src/pins.cpp kPlaces); defaultDir: where it starts
     // without one (its program's folder, a shortcut's Start in), the field's
     // placeholder; canOpenIn false for what starts in no folder (a packaged app).
+    // savedParams: the parameters it is started with ("" none); canTakeParams
+    // false for what takes none (a folder, a shell place).
     function askOptions(path: string)
-    signal optionsAsked(ticket: int, heading: string, shownName: string, defaultName: string, savedDir: string, savedPlace: int, defaultDir: string, canOpenIn: bool)
-    // ...defaultDir and canOpenIn as a worker learned them from the disk, after
+    signal optionsAsked(ticket: int, heading: string, shownName: string, defaultName: string, savedParams: string, savedDir: string, savedPlace: int, defaultDir: string, canOpenIn: bool, canTakeParams: bool)
+    // ...defaultDir and what it can take as a worker learned them from the disk, after
     // the ask (a shortcut's Start in).
-    signal optionsFolderLearned(ticket: int, defaultDir: string, canOpenIn: bool)
+    signal optionsFolderLearned(ticket: int, defaultDir: string, canOpenIn: bool, canTakeParams: bool)
     // ...its Browse: Windows' folder picker, and the folder picked.
     function browseOpenIn(ticket: int, start: string)
     signal openInBrowsed(ticket: int, dir: string)
     // OK (ok) or Cancel. A `name` that is the default, or empty, is saved as none.
-    function optionsAnswered(ticket: int, ok: bool, name: string, dir: string, place: int)
+    function optionsAnswered(ticket: int, ok: bool, name: string, params: string, dir: string, place: int)
 
     // A pinned group's Options window (ui/groupoptions.dil): its options as saved.
     function groupOptions(group: PinRef)

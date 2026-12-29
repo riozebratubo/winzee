@@ -1,8 +1,8 @@
 // A pinned app's Options window (its menu's "Options...", src/pins.cpp
 // ask_options): shown each time Pins.optionsAsked says so, titled with the
-// app's name. Three options. "Name": the name the pin shows, filled in with
+// app's name. Four options. "Name": the name the pin shows, filled in with
 // the one it has; left as the default, or emptied, the pin keeps following
-// the app's own. "Open in": the folder the app starts in; left
+// the app's own. "Parameters": what the app is started with. "Open in": the folder the app starts in; left
 // empty, it starts in its own (its program's folder, or a shortcut's Start
 // in), which the empty field shows. "Window": where its window goes when it
 // starts from the pin -- as the app places it (the first choice, the launch
@@ -36,9 +36,10 @@ PinOptionsWindow : Window {
     property string askDefaultName: ""
     property string askDefault: ""
     property bool   askCanOpenIn: true
+    property bool   askCanTakeParams: true
     Connections {
         target: Pins
-        onOptionsAsked: { opts.begin(ticket, heading, shownName, defaultName, savedDir, savedPlace, defaultDir, canOpenIn) }
+        onOptionsAsked: { opts.begin(ticket, heading, shownName, defaultName, savedParams, savedDir, savedPlace, defaultDir, canOpenIn, canTakeParams) }
         // Learned after the ask (src/pins.cpp ask_options' worker).
         onOptionsFolderLearned: {
             if (ticket != opts.askTicket) { return }
@@ -46,7 +47,9 @@ PinOptionsWindow : Window {
             // The folder's field about to be disabled under the keyboard: a
             // disabled field takes none, and Enter and Escape did nothing.
             if (!canOpenIn && openIn.activeFocus) { appName.forceActiveFocus() }
+            if (!canTakeParams && params.activeFocus) { appName.forceActiveFocus() }
             opts.askCanOpenIn = canOpenIn
+            opts.askCanTakeParams = canTakeParams
         }
         // A folder picked with Browse.
         onOpenInBrowsed: {
@@ -57,18 +60,20 @@ PinOptionsWindow : Window {
     }
 
     // Shown: the saved options filled in, the name ready to type over.
-    function begin(ticket: int, heading: string, shown: string, dfltName: string, savedDir: string, savedPlace: int, dflt: string, can: bool) {
+    function begin(ticket: int, heading: string, shown: string, dfltName: string, savedParams: string, savedDir: string, savedPlace: int, dflt: string, can: bool, canParams: bool) {
         opts.answered = false
         opts.askTicket = ticket
         opts.askTitle = heading
         opts.askDefaultName = dfltName
         opts.askDefault = dflt
         opts.askCanOpenIn = can
+        opts.askCanTakeParams = canParams
         Host.darkTitles(Look.dark)
         opts.show()
         opts.raise()
         opts.requestActivate()
         appName.text = shown
+        params.text = savedParams
         openIn.text = savedDir
         place.currentIndex = savedPlace
         opts.fit()
@@ -89,14 +94,14 @@ PinOptionsWindow : Window {
     }
     function finish(ok: bool) {
         opts.answered = true
-        Pins.optionsAnswered(opts.askTicket, ok, appName.text, openIn.text, place.currentIndex)
+        Pins.optionsAnswered(opts.askTicket, ok, appName.text, params.text, openIn.text, place.currentIndex)
         opts.hide()
     }
     // Closed from its title bar: as Cancel.
     onClosing: (close) => {
         if (!opts.answered) {
             opts.answered = true
-            Pins.optionsAnswered(opts.askTicket, false, "", "", 0)
+            Pins.optionsAnswered(opts.askTicket, false, "", "", "", 0)
         }
     }
 
@@ -126,6 +131,31 @@ PinOptionsWindow : Window {
                 font.pixelSize: Cfg.fontPx
                 onAccepted: { opts.finish(true) }
                 Keys.onEscapePressed: { opts.finish(false) }
+            }
+
+            Item { width: 1; height: 10 }   // between two options
+
+            Text {
+                text: dTr("Parameters:")
+                font.pixelSize: Cfg.fontPx
+                color: opts.askCanTakeParams ? Theme.textPrimary : Theme.disabledText
+            }
+            TextField {
+                id: params
+                width: fields.width
+                enabled: opts.askCanTakeParams
+                font.pixelSize: Cfg.fontPx
+                onAccepted: { opts.finish(true) }
+                Keys.onEscapePressed: { opts.finish(false) }
+            }
+            Text {
+                width: fields.width
+                wrapMode: Text.WordWrap
+                text: opts.askCanTakeParams
+                    ? dTr("What the app is started with, as on a command line. A shortcut's own parameters are kept, and these go after them.")
+                    : dTr("This item takes no parameters (a folder or a Windows place).")
+                font.pixelSize: Cfg.fontPx - 1
+                color: Theme.textSecondary
             }
 
             Item { width: 1; height: 10 }   // between two options

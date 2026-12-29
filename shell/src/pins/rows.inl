@@ -479,7 +479,7 @@ struct NameAsk
 };
 NameAsk g_ask;
 
-// A pinned app's options (its Options window: "Name", "Open in", "Window")
+// A pinned app's options (its Options window: "Name", "Parameters", ...)
 // are kept by the pin's path, and stayed when the pin went: an app pinned
 // again months later came back under the name, in the folder and with the
 // layout its old pin had, with nothing to say why. Dropped here, after a
@@ -492,7 +492,8 @@ void drop_orphan_options()
     const auto open_in = store::pin_open_ins();
     const auto place   = store::pin_places();
     const auto name    = store::pin_names();
-    if (open_in.empty() && place.empty() && name.empty())
+    const auto params  = store::all_pin_params();
+    if (open_in.empty() && place.empty() && name.empty() && params.empty())
         return;
     const unsigned                  failures = store::read_failures();
     std::unordered_set<std::string> pinned;
@@ -524,6 +525,9 @@ void drop_orphan_options()
     for (const auto& [path, v] : name)
         if (!pinned.count(path))
             store::set_pin_name(path, {}), ++dropped;
+    for (const auto& [path, v] : params)
+        if (!pinned.count(path))
+            store::set_pin_params(path, {}), ++dropped;
     if (dropped)
         dil::log_info("winzee", "pins: %d option(s) of apps no longer pinned dropped", dropped);
 }

@@ -3,7 +3,7 @@
 // A backup is read in whole, and may come from someone else (its paths are
 // written to travel to another user or PC): it can pin anything -- a program
 // on a network share, a script, a command interpreter -- under any name (a
-// pin's own "Name"), and it sets Winzee's Explorer options and Windows' Force
+// pin's own "Name") and with any parameters, and it sets Winzee's Explorer options and Windows' Force
 // close setting. None of that is refused. All of it is counted here and
 // shown to the user, who then says yes or no (backup.cpp import_ask).
 //
@@ -114,12 +114,14 @@ struct ImportSummary
     std::vector<std::string> commands;   // a script, or a program that runs commands
     // Pins shown under a name of the file's own: the name, and what it starts.
     std::vector<std::pair<std::string, std::string>> named;
+    // Pins started with parameters the file gives them: what starts, and those.
+    std::vector<std::pair<std::string, std::string>> params;
     // Winzee's Explorer options the file sets (their names), and Windows'
     // Force close: -1 not said, else 0 or 1.
     std::vector<std::string> explorer;
     int                      end_task = -1;
 
-    bool has_warnings() const { return !network.empty() || !commands.empty() || !named.empty(); }
+    bool has_warnings() const { return !network.empty() || !commands.empty() || !named.empty() || !params.empty(); }
 };
 
 inline ImportSummary summarize(const Json& root)
@@ -160,6 +162,10 @@ inline ImportSummary summarize(const Json& root)
         for (const auto& entry : names->o)
             if (entry.second.type == Json::Str && !entry.second.s.empty())
                 s.named.emplace_back(entry.second.s, entry.first);
+    if (const Json* params = root.get("pinParams"); params && params->type == Json::Obj)
+        for (const auto& entry : params->o)
+            if (entry.second.type == Json::Str && !entry.second.s.empty())
+                s.params.emplace_back(entry.first, entry.second.s);
     if (const Json* ex = root.get("explorer"); ex && ex->type == Json::Obj)
         for (const auto& entry : ex->o)
             if (entry.second.type == Json::Num)

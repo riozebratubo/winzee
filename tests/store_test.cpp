@@ -195,6 +195,27 @@ DIL_TEST(Store, a_pins_options_are_kept_apart_and_dropped_when_empty)
     COMPARE(store::write_failures(), 0u);
 }
 
+DIL_TEST(Store, a_pins_parameters_are_kept_as_typed)
+{
+    Db db;
+    VERIFY(db.opened);
+    const std::string typed = "--profile \"My work\" %TEMP%\\a.txt";
+    store::set_pin_params("C:\\a.exe", typed);
+    COMPARE(store::pin_params("C:\\a.exe"), typed);
+    COMPARE(store::pin_params("C:\\b.exe"), std::string());
+
+    // Another option taken off leaves them (the row stays while one is set).
+    store::set_pin_open_in("C:\\a.exe", "D:\\work");
+    store::set_pin_open_in("C:\\a.exe", "");
+    COMPARE(store::pin_params("C:\\a.exe"), typed);
+
+    // Written whole, as an import does.
+    store::set_all_pin_params({ { "C:\\b.exe", "-x" } });
+    COMPARE(store::pin_params("C:\\a.exe"), std::string());
+    COMPARE(store::all_pin_params().size(), (size_t)1);
+    COMPARE(store::write_failures(), 0u);
+}
+
 DIL_TEST(Store, launches_count_and_come_back_whole)
 {
     Db db;

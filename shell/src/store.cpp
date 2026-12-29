@@ -203,7 +203,7 @@ namespace {
 
 // The schema this build's statements were checked against: the highest
 // Migration of winzee.qry.
-constexpr int64_t kSchemaVersion = 12;
+constexpr int64_t kSchemaVersion = 13;
 
 // The file is no database any more -- not one merely busy or unwritable
 // (SQLITE_CORRUPT, SQLITE_NOTADB; extended codes included).
@@ -601,6 +601,78 @@ void set_pin_names(const std::map<std::string, std::string>& all)
     w.done();
 }
 
+// The pins' parameters, kept as the folders are.
+namespace {
+std::optional<std::map<std::string, std::string>> g_pin_params;
+
+const std::map<std::string, std::string>& params_by_path()
+{
+    if (!g_pin_params)
+    {
+        auto r = qry::PinOptions::AllPinParams().run(g_db);
+        std::map<std::string, std::string> all;
+        for (const auto& [path, params] : r.values)
+            if (!params.empty())
+                all[path] = params;
+        if (!read_ok("pin_params", r))
+        {
+            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
+            unread = std::move(all);
+            return unread;
+        }
+        g_pin_params = std::move(all);
+    }
+    return *g_pin_params;
+}
+} // namespace
+
+std::string pin_params(const std::string& path)
+{
+    WZ_FRAME_THREAD();
+    if (!is_open() || path.empty())
+        return {};
+    const auto& all = params_by_path();
+    auto        it  = all.find(path);
+    return it == all.end() ? std::string() : it->second;
+}
+
+void set_pin_params(const std::string& path, const std::string& params)
+{
+    WZ_FRAME_THREAD();
+    if (!is_open() || path.empty())
+        return;
+    g_pin_params.reset();
+    Write w("set_pin_params");
+    w.step(qry::PinOptions::SetPinParams().set_path(path).set_params(params).run(g_db));
+    if (w.ok() && params.empty())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
+}
+
+std::map<std::string, std::string> all_pin_params()
+{
+    WZ_FRAME_THREAD();
+    if (!is_open())
+        return {};
+    return params_by_path();
+}
+
+void set_all_pin_params(const std::map<std::string, std::string>& all)
+{
+    WZ_FRAME_THREAD();
+    if (!is_open())
+        return;
+    g_pin_params.reset();
+    Write w("set_all_pin_params");
+    w.step(qry::PinOptions::ClearPinParams().run(g_db));
+    for (const auto& [path, params] : all)
+        if (w.ok() && !path.empty() && !params.empty())
+            w.step(qry::PinOptions::SetPinParams().set_path(path).set_params(params).run(g_db));
+    if (w.ok())
+        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+    w.done();
+}
+
 void note_launch(const std::string& path)
 {
     WZ_FRAME_THREAD();
@@ -866,6 +938,7 @@ void close()
     g_open_in.reset();
     g_place.reset();
     g_pin_names.reset();
+    g_pin_params.reset();
     g_tray_order.reset();
     g_tray_hidden.reset();
     g_tray_removed.reset();

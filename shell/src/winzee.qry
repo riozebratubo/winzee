@@ -141,6 +141,13 @@ Database {
         version: 12
         sql: "ALTER TABLE pin_option ADD COLUMN name TEXT NOT NULL DEFAULT ''"
     }
+
+    // The parameters a pinned app is started with (its Options'
+    // "Parameters"), as typed: "" none.
+    Migration {
+        version: 13
+        sql: "ALTER TABLE pin_option ADD COLUMN params TEXT NOT NULL DEFAULT ''"
+    }
 }
 
 // What has been changed from the defaults (src/settings.cpp's table): a value
@@ -277,6 +284,20 @@ PinOptions {
         returns: changes
     }
 
+    AllPinParams {
+        query: "SELECT path, params FROM {{table}} WHERE params <> ''"
+        returns: map string -> string
+    }
+
+    SetPinParams {
+        property string path
+        property string params
+        require path != "" "an option needs the pin's path"
+        query: "INSERT INTO {{table}}(path, open_in, params) VALUES ({path}, '', {params})
+                ON CONFLICT(path) DO UPDATE SET params = excluded.params"
+        returns: changes
+    }
+
     // Every pin's one option taken off at once (a backup's import writes
     // them whole), the others kept.
     ClearPinOpenIns {
@@ -294,9 +315,14 @@ PinOptions {
         returns: changes
     }
 
+    ClearPinParams {
+        query: "UPDATE {{table}} SET params = ''"
+        returns: changes
+    }
+
     // The rows with no option left.
     DropEmptyPinOptions {
-        query: "DELETE FROM {{table}} WHERE open_in = '' AND place = '' AND name = ''"
+        query: "DELETE FROM {{table}} WHERE open_in = '' AND place = '' AND name = '' AND params = ''"
         returns: changes
     }
 }
