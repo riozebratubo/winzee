@@ -175,6 +175,11 @@ global Cfg reflect
     // Winzee's own: a click on the button of the window in
     // front minimizes it, as Windows; off, the click leaves it as it is.
     readonly property bool clickMinimizesFront: true
+    // Winzee's own: a file or text dragged from an app and rested on a task
+    // button brings its window forward, to be dropped into it, as Windows'
+    // taskbar -- after this long (ms; bar.dil taskDwell).
+    readonly property bool dragOpensWindow: true
+    readonly property IntSetting dragOpenDelay: IntSetting { value: 400, min: 100, max: 3000 }
     // Winzee's own: how long the mouse rests on something before
     // its tooltip shows, ms (the bar's, its popups' and the apps menu's).
     readonly property IntSetting tooltipDelay: IntSetting { value: 500, min: 0, max: 3000 }

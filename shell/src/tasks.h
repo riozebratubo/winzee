@@ -59,7 +59,7 @@ void bring_forward(const std::string& key);
 // preview (src/thumbs.cpp).
 void switch_to(const std::string& key);
 // Windows' mouse hover time (SPI_GETMOUSEHOVERTIME, ms; 400 by default):
-// how long such a drag rests on a button before its window comes forward.
+// how long the pointer rests on a tray icon before its pop-up is asked for.
 int mouse_hover_ms();
 // Asks the window to close (WM_SYSCOMMAND SC_CLOSE), as the window menu does.
 void close(const std::string& key);

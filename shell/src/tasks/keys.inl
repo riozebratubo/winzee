@@ -281,10 +281,29 @@ void switch_to(const std::string& key)
     const HWND hwnd = front_target(acts);
     if (::GetForegroundWindow() == hwnd && !::IsIconic(hwnd))
         return;   // there already
-    // activate()'s way forward, without its minimize: the user is still
-    // holding the drag, Explorer's drag loop running -- no key is injected
-    // (pins::bring_to_front's), which that loop would read.
+    // A minimized one goes the whole way at once: SwitchToThisWindow's restore
+    // comes later, on top of bring_to_front's, and the two of them left a
+    // maximized window (Firefox) at its normal size.
+    if (::IsIconic(hwnd))
+    {
+        pins::bring_to_front(hwnd);
+        dil::log_info("winzee", "tasks: %p restored and brought forward, %p in front now", (void*)hwnd,
+                      (void*)::GetForegroundWindow());
+        return;
+    }
+    // activate()'s way forward, without its minimize.
+    const HWND before = ::GetForegroundWindow();
     ::SwitchToThisWindow(hwnd, TRUE);
+    const HWND after = ::GetForegroundWindow();
+    if (after == hwnd)
+        return;
+    // Refused: the user's last press was in the program the drag comes from,
+    // not here, and Windows then only flashes the button (the foreground
+    // lock). The whole way, then. Its unassigned key and its joined input
+    // leave the drag alive (tools/drag-forward-probe).
+    pins::bring_to_front(hwnd);
+    dil::log_info("winzee", "tasks: %p brought forward the long way: %p was in front, %p after the switch, %p now",
+                  (void*)hwnd, (void*)before, (void*)after, (void*)::GetForegroundWindow());
 }
 
 int mouse_hover_ms()

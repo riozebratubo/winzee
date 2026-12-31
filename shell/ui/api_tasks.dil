@@ -97,10 +97,9 @@ global Tasks controller
     // comes). A MouseArea handler's `mouse.modifiers` is not filled by dilc
     // (only x, y, button and accepted are), so it is asked here.
     function shiftHeld() -> bool reads()
-    // A file drag resting on a button: its window forward (never minimized),
-    // after Windows' own hover time (SPI_GETMOUSEHOVERTIME, ms).
+    // A file drag resting on a button (Cfg.dragOpensWindow): its window
+    // forward (never minimized).
     function bringForward(key: string)
-    function mouseHoverTime() -> int reads()
     function close(key: string)
     function minimize(key: string)
     // Whether the window is minimized now (a window menu's Minimize).

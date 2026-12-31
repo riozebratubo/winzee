@@ -514,16 +514,31 @@ void move_and_hold(HWND hwnd, HMONITOR mon, Place place = Place::None)
 // A minimized one is restored through its own window procedure, waited for
 // (as ManagedShell's Restore): ShowWindow(SW_RESTORE) from here left windows
 // down after "Hide all" -- its activation refused, nothing came back.
+// One restore only: a second one takes a window that came back maximized
+// down to its normal size.
 void bring_to_front(HWND hwnd)
 {
     // A hung app's window: its ghost, which answers (WindowTracker::acting).
     hwnd = engine::WindowTracker::instance().acting(hwnd);
     if (!::IsWindow(hwnd))
         return;
+    bool ignored = false;
     if (::IsIconic(hwnd))
     {
         DWORD_PTR r = 0;
-        ::SendMessageTimeoutW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0, SMTO_ABORTIFHUNG, 200, &r);
+        ::SetLastError(0);
+        if (::SendMessageTimeoutW(hwnd, WM_SYSCOMMAND, SC_RESTORE, 0, SMTO_ABORTIFHUNG, 200, &r))
+            // Answered, and still down: Windows ignores the command while the
+            // window's thread holds the mouse -- a drag out of another window
+            // of the same app (Filo's). (Not answered in time, it may still
+            // be on its way: not asked twice.)
+            ignored = ::IsIconic(hwnd) != FALSE;
+        else if (::GetLastError() == ERROR_ACCESS_DENIED)
+        {
+            // An elevated app's: only this reaches it.
+            ::SwitchToThisWindow(hwnd, TRUE);
+            return;
+        }
     }
     INPUT in[2] = {};
     for (auto& i : in)
@@ -549,4 +564,6 @@ void bring_to_front(HWND hwnd)
     ::SetForegroundWindow(target);
     if (joined)
         ::AttachThreadInput(me, them, FALSE);
+    if (ignored)
+        ::ShowWindowAsync(hwnd, SW_RESTORE);
 }

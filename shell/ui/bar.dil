@@ -290,7 +290,7 @@ BarWindow : AppBarWindow {
     // opens the files, a group takes them in as apps. -1: between pins.
     property int fileDropOn: -1
     // A file dragged over the task buttons: the button it is on (its key, ""
-    // none). Once it has rested there for Windows' hover time (taskDwell),
+    // none). Once it has rested there for Cfg.dragOpenDelay (taskDwell),
     // that button's window comes forward, as on Windows' own taskbar -- the
     // file is then dropped into the window itself.
     property string taskFileOver: ""
@@ -300,17 +300,11 @@ BarWindow : AppBarWindow {
         if (key == bar.taskFileOver) { return }
         bar.taskFileOver = key
         taskDwell.stop()
-        if (key != "") {
-            // Read at each start: Tasks.mouseHoverTime() depends on nothing
-            // the binding could follow, so bound it was read once, and a
-            // hover time changed in Windows since was never seen.
-            taskDwell.interval = Tasks.mouseHoverTime()
-            taskDwell.start()
-        }
+        if (key != "" && Cfg.dragOpensWindow) { taskDwell.start() }
     }
     Timer {
         id: taskDwell
-        interval: 400
+        interval: Cfg.dragOpenDelay.value
         repeat: false
         onTriggered: { if (bar.taskFileOver != "") { Tasks.bringForward(bar.taskFileOver) } }
     }

@@ -9,6 +9,8 @@
 #include "src/thumbs.h"
 #include "src/jumps.h"
 
+#include "dil/runtime/dil_log.h"
+
 #include <windows.h>   // GetAsyncKeyState (shiftHeld)
 
 namespace wz {
@@ -23,8 +25,11 @@ public:
     void activateButton(const std::string& key) override { wz::tasks::activate_button(key); }
     void launchNew(const std::string& key, const std::string& screen) override { wz::tasks::launch_new(key, screen); }
     bool shiftHeld() const override { return (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0; }
-    void bringForward(const std::string& key) override { wz::tasks::bring_forward(key); }
-    int mouseHoverTime() const override { return wz::tasks::mouse_hover_ms(); }
+    void bringForward(const std::string& key) override
+    {
+        dil::log_info("winzee", "tasks: a drag rested on the button of window %s", key.c_str());
+        wz::tasks::bring_forward(key);
+    }
     void close(const std::string& key) override { wz::tasks::close(key); }
     void minimize(const std::string& key) override { wz::tasks::minimize(key); }
     bool isMinimized(const std::string& key) const override { return wz::tasks::is_minimized(key); }
