@@ -1,6 +1,7 @@
 #include "src/tasks.h"
 #include "src/frame_thread.h"
 
+#include "src/app.h"   // dp_px
 #include "src/link.h"
 #include "src/bar_window.h"
 #include "src/clock.h"

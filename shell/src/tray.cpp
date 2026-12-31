@@ -2,6 +2,7 @@
 #include "src/frame_thread.h"
 #include "src/tr.h"
 
+#include "src/app.h"   // dp_px
 #include "src/clock.h"
 #include "src/bar_window.h"
 #include "src/link.h"
@@ -1428,7 +1429,7 @@ void send_places()
         if (!b.h)
             continue;
         const RECT&  br = b.rc;
-        const double s  = p.ratio > 0 ? p.ratio : ::GetDpiForWindow(b.h) / 96.0;
+        const double s  = p.ratio > 0 ? p.ratio : app::dp_px(b.h);
         IpcTrayRect& r = out.rects[out.count++];
         r.hwnd    = it->rec.hwnd;
         r.uid     = it->rec.uid;
@@ -1547,7 +1548,7 @@ POINT icon_point(const std::string& key)
     RECT         br{};
     if (!bar || !::GetWindowRect(bar, &br))
         return pt;
-    const double r = p.ratio > 0 ? p.ratio : ::GetDpiForWindow(bar) / 96.0;
+    const double r = p.ratio > 0 ? p.ratio : app::dp_px(bar);
     return { br.left + (LONG)std::lround((p.x + p.w / 2) * r), br.top + (LONG)std::lround((p.y + p.h / 2) * r) };
 }
 

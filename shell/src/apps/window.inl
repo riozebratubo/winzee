@@ -39,8 +39,7 @@ void tell_room()
         using P         = ui::BarPosition;
         const P    pos  = ui::Cfg::position();
         const HWND bar  = bar_window(g_screen);
-        const UINT dpi  = bar ? ::GetDpiForWindow(bar) : ::GetDpiForSystem();
-        const double r  = dpi ? dpi / 96.0 : 1.0;
+        const double r  = app::dp_px(bar);
         double      hgt = mi.rcWork.bottom - mi.rcWork.top;
         RECT        br{};
         if (ui::Cfg::autoHide() && (pos == P::Top || pos == P::Bottom) && bar && ::GetWindowRect(bar, &br))
@@ -82,10 +81,11 @@ void place()
     // Beside a bar on the left or right, at the work area's top; by a right
     // one, at its right edge. (Top, left and right: at the top; floating: by
     // the bar, below.)
-    // appMenuMargin (Winzoo's): that far out from the bar, in dp.
+    // appMenuMargin (Winzoo's): that far out from the bar, in dp, and from
+    // the monitor's edges beside it (a floating bar: from the bar only).
     using P = ui::BarPosition;
     const P   pos = ui::Cfg::position();
-    const int m   = ::MulDiv(ui::Cfg::appMenuMargin().value, (int)::GetDpiForWindow(h), 96);
+    const int m   = (int)std::lround(ui::Cfg::appMenuMargin().value * app::dp_px(h));
     // An auto-hide bar reserves no room -- the work area runs under it -- and
     // is in sight while the menu is open (bar.dil autoHideHold): the menu
     // against where the bar stands, as against one that reserves its strip.
@@ -104,8 +104,8 @@ void place()
                 mi.rcWork.bottom = std::min(mi.rcWork.bottom, br.top);
         }
     }
-    int       y   = pos == P::Bottom ? mi.rcWork.bottom - hgt - m : mi.rcWork.top + (pos == P::Top ? m : 0);
-    int       x   = pos == P::Right ? mi.rcWork.right - w - m : mi.rcWork.left + (pos == P::Left ? m : 0);
+    int       y   = pos == P::Bottom ? mi.rcWork.bottom - hgt - m : mi.rcWork.top + m;
+    int       x   = pos == P::Right ? mi.rcWork.right - w - m : mi.rcWork.left + m;
     // A floating bar may be anywhere: the menu by it -- under it when there
     // is room, else over it -- at its left edge, kept on its monitor. (It
     // opened at the work area's top-left wherever the bar was, and under a

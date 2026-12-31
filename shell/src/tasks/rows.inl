@@ -184,15 +184,14 @@ struct Place
 };
 
 // Pixels per dp for a place on `bar`: as the bar said it, else the bar
-// window's own DPI -- as the tray's places are worked out (tray.cpp
+// window's own (app::dp_px) -- as the tray's places are worked out (tray.cpp
 // send_places). A place with no ratio was taken at 96 DPI here alone, and on
 // a scaled monitor a window minimized toward a point short of its button.
 double scale_of(const Place& p, HWND bar)
 {
     if (p.ratio > 0)
         return p.ratio;
-    const UINT dpi = bar ? ::GetDpiForWindow(bar) : 0;
-    return dpi ? dpi / 96.0 : 1.0;
+    return app::dp_px(bar);
 }
 std::map<std::string, std::map<std::string, Place>> g_places;
 bool                                                g_places_due = false;

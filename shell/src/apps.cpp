@@ -1,4 +1,5 @@
 #include "src/apps.h"
+#include "src/app.h"          // dp_px
 #include "src/work.h"
 #include "src/bar_window.h"   // when_own_window_shown
 #include "src/tr.h"

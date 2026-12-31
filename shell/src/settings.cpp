@@ -209,6 +209,15 @@ int clamp(const Entry& e, int v)
         return v & 0xFFFFFF;
     if (e.kind == Int && e.ranged)
     {
+        // Size: percent, by 5. It was kept in tens of percent (5..25), and a
+        // stored value or a backup may still be: 12 is 120 %.
+        if (strcmp(e.p->name, "uiScale") == 0)
+        {
+            if (v >= 5 && v <= 25)
+                v *= 10;
+            v = std::clamp(v, e.min, e.max);
+            v = (v + 2) / 5 * 5;
+        }
         if (v < e.min) v = e.min;
         if (v > e.max) v = e.max;
     }

@@ -96,6 +96,10 @@ std::vector<const Button*> shown_buttons()
     return out;
 }
 
+// A monitor's DPI with Winzee's own size in it (Cfg.uiScale,
+// percent): the preview is drawn here, not by DIL, and grows with the rest.
+UINT sized_dpi(UINT dpi) { return (UINT)MulDiv((int)dpi, ui::Cfg::uiScale().value, 100); }
+
 // The toolbar's row under the picture: its height (dp), 0 with no buttons;
 // and each button's square, centred in a row at the window's bottom.
 constexpr int kStripDp  = 36;
@@ -108,7 +112,7 @@ std::vector<RECT> button_rects(HWND hwnd, size_t n)
         return out;
     RECT rc;
     ::GetClientRect(hwnd, &rc);
-    const UINT dpi  = ::GetDpiForWindow(hwnd);
+    const UINT dpi  = sized_dpi(::GetDpiForWindow(hwnd));
     const int  s    = MulDiv(kButtonDp, dpi, 96);
     const int  gap  = MulDiv(kButtonGapDp, dpi, 96);
     const int  strip = MulDiv(kStripDp, dpi, 96);
@@ -214,7 +218,7 @@ RECT close_rect(HWND hwnd)
 {
     RECT rc;
     ::GetClientRect(hwnd, &rc);
-    const int s = MulDiv(head_dp(), ::GetDpiForWindow(hwnd), 96);
+    const int s = MulDiv(head_dp(), sized_dpi(::GetDpiForWindow(hwnd)), 96);
     return RECT{ rc.right - s, rc.top, rc.right, rc.top + s };
 }
 
@@ -226,7 +230,7 @@ void invalidate_toolbar(HWND hwnd)
 {
     RECT rc;
     ::GetClientRect(hwnd, &rc);
-    const UINT dpi  = ::GetDpiForWindow(hwnd);
+    const UINT dpi  = sized_dpi(::GetDpiForWindow(hwnd));
     RECT       head = rc;
     head.bottom     = rc.top + MulDiv(head_dp(), dpi, 96);
     RECT strip      = rc;
@@ -393,7 +397,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         HBRUSH bg = ::CreateSolidBrush(ref(th.menuBg));
         ::FillRect(dc, &rc, bg);
         ::DeleteObject(bg);
-        const UINT dpi  = ::GetDpiForWindow(hwnd);
+        const UINT dpi  = sized_dpi(::GetDpiForWindow(hwnd));
         HFONT      font = g_titleFont.get(-MulDiv(title_tenths(), dpi, 960), L"Segoe UI");
         HGDIOBJ old = ::SelectObject(dc, font);
         ::SetBkMode(dc, TRANSPARENT);
@@ -606,6 +610,7 @@ void show(const std::string& key, const std::string& screen)
     UINT dpiX = 96, dpiY = 96;
     if (FAILED(::GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
         dpiX = dpiY = 96;
+    dpiX = sized_dpi(dpiX);
     auto px = [&](int dp) { return MulDiv(dp, (int)dpiX, 96); };
 
     const int maxW   = px(ui::Cfg::thumbnailWidth().value);

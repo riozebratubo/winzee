@@ -103,6 +103,9 @@ TrayButton : Rectangle {
     onXChanged: { btn.tellPlace() }
     onYChanged: { btn.tellPlace() }
     onTickChanged: { btn.tellPlace() }
+    // The scale changed (Cfg.uiScale): the same dp are other pixels.
+    property real ratio: Screen.devicePixelRatio
+    onRatioChanged: { btn.tellPlace() }
     onWidthChanged: { btn.tellPlace() }
     onHeightChanged: { btn.tellPlace() }
 

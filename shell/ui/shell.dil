@@ -37,6 +37,7 @@ Shell : Item {
     onScreenCountChanged: { host.openBars() }
 
     Component.onCompleted: {
+        host.applyScale()   // before the bars: they open at their size
         host.applyLook()
         host.openBars()
     }
@@ -51,6 +52,14 @@ Shell : Item {
         // ...and the title bars of the windows up, light or dark with them.
         Host.darkTitles(Look.dark)
     }
+
+    // Cfg.uiScale (percent): how big a dp is, as Fluent's own
+    // desktopScale (0.95 of 1/96 in) times it. DIL reads Theme.desktopScale
+    // every frame: the windows, their content and the pointer follow at once.
+    property int uiScale: Cfg.uiScale.value
+    function applyScale() { Theme.desktopScale = 0.95 * host.uiScale / 100.0 }
+    onUiScaleChanged: { host.applyScale() }
+
     property bool  lookDark: Look.dark
     property color lookAccent: Look.accent
     onLookDarkChanged: { host.applyLook() }

@@ -23,12 +23,19 @@ import "globals.dil"
 BarMenu : Menu {
     id: barMenu
 
-    // Out from the bar, Cfg.menuGap away.
-    anchorGap: Cfg.menuGap.value
+    // Cfg.menuGap in whole pixels, a half rounded down: at 125% the 2 dp are
+    // 2.5 px, and the menu's place, rounded after the gap is added, stood
+    // 3 px under a top bar but 2 from the monitor's right side.
+    readonly property real gap: Math.ceil(Cfg.menuGap.value * Screen.devicePixelRatio - 0.5) / Screen.devicePixelRatio
+
+    // Out from the bar, that far away.
+    anchorGap: barMenu.gap
     // Beside a vertical bar: kept this far from it (it opens at the bar and
-    // the work area, which ends at the bar, pushes it clear).
-    leftMargin: Cfg.position == BarPosition.Left ? Cfg.menuGap.value : -1
-    rightMargin: Cfg.position == BarPosition.Right ? Cfg.menuGap.value : -1
+    // the work area, which ends at the bar, pushes it clear). Out from a
+    // horizontal one: as far from the monitor's side edges, not the style's
+    // own margin (Fluent's 12), which left the calendar well short of them.
+    leftMargin: barMenu.gap
+    rightMargin: barMenu.gap
     // The room a menu has is the work area, which ends at the bar: no margin
     // from that edge, only the gap.
     topMargin: 0

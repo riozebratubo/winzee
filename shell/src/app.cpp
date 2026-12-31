@@ -26,6 +26,7 @@
 #include "dil/runtime/dil_after.h"
 #include "dil/runtime/dil_log.h"
 #include "dil/runtime/dil_app_window.h"
+#include "dil/support/dil_desktop.h"   // desktop_factor (dp_px)
 
 #include <windows.h>
 
@@ -339,6 +340,12 @@ void open_settings()
     ui::Host::settingsAsked();
 }
 
+double dp_px(HWND h)
+{
+    const UINT dpi = h ? ::GetDpiForWindow(h) : ::GetDpiForSystem();
+    return (dpi ? dpi / 96.0 : 1.0) * dil::desktop::desktop_factor();
+}
+
 void place_floating_bar(const std::string& screen, double ratio)
 {
     if (ui::Cfg::position() != ui::BarPosition::Floating)
@@ -358,7 +365,7 @@ void place_floating_bar(const std::string& screen, double ratio)
     stop_waiting_for(kBarTitle);
     // Winzoo's units: floatX and floatY in screen pixels, the width in dp
     // (its Scale()d floatWidth). A Winzoo user's bar opens where it was.
-    const double r     = ratio > 0 ? ratio : 1.0;
+    const double r     = dp_px(h);
     const int    w     = (int)std::lround(ui::Cfg::floatWidth().value * r);
     const int    thick = (int)std::lround(ui::Cfg::thickness().value * r);
     const POINT  at    = on_screen(ui::Cfg::floatX(), ui::Cfg::floatY(), w, thick);
@@ -367,10 +374,10 @@ void place_floating_bar(const std::string& screen, double ratio)
                       ui::Cfg::floatY(), (int)at.x, (int)at.y);
     ::SetWindowPos(h, HWND_TOPMOST, at.x, at.y, w, thick, SWP_NOACTIVATE);
     // Saved on a monitor of another scale than the one it was made on (the
-    // primary): `ratio` was that one's, and the bar came up too short or too
+    // primary): `r` was that one's, and the bar came up too short or too
     // long there until it was next dragged. Sized by the scale it has now, as
     // a drag's end does.
-    const double now = ::GetDpiForWindow(h) / 96.0;
+    const double now = dp_px(h);
     if (now > 0 && std::fabs(now - r) > 0.001)
     {
         const int   w2     = (int)std::lround(ui::Cfg::floatWidth().value * now);
@@ -385,7 +392,8 @@ void move_floating_bar(const std::string& screen, double dx, double dy, double r
     HWND h = bar_window(screen);
     if (!h || ui::Cfg::position() != ui::BarPosition::Floating)
         return;
-    const double r = ratio > 0 ? ratio : 1.0;
+    (void)ratio;
+    const double r = dp_px(h);
     RECT wr{};
     ::GetWindowRect(h, &wr);
     // Kept on the monitor under the pointer: clamped to the one the bar is
@@ -405,8 +413,9 @@ void move_floating_bar(const std::string& screen, double dx, double dy, double r
         // pixels, too short or too long, until the next start. As the drag
         // ends, not on its way: each size change under the pointer would move
         // the press point in it.
-        const int w     = (int)std::lround(ui::Cfg::floatWidth().value * r);
-        const int thick = (int)std::lround(ui::Cfg::thickness().value * r);
+        const double now   = dp_px(h);
+        const int    w     = (int)std::lround(ui::Cfg::floatWidth().value * now);
+        const int    thick = (int)std::lround(ui::Cfg::thickness().value * now);
         if (wr.right - wr.left != w || wr.bottom - wr.top != thick)
         {
             const POINT fit = on_screen(x, y, w, thick);

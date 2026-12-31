@@ -757,6 +757,9 @@ BarWindow : AppBarWindow {
     onFloatWChanged: { bar.placeFloating() }
     property int floatThick: Cfg.thickness.value
     onFloatThickChanged: { bar.placeFloating() }
+    // ...and as the scale changes (Cfg.uiScale): its window keeps its pixels.
+    property real floatRatio: Screen.devicePixelRatio
+    onFloatRatioChanged: { bar.placeFloating() }
 
     // Winzee's own calendar (useOwnCalendar), out from the clock: from a
     // click on it, or Win+N (src/clock.cpp asks the bar of the monitor in front).
@@ -1911,6 +1914,9 @@ BarWindow : AppBarWindow {
                                    trayChevron.height, Screen.devicePixelRatio)
             }
             onTickChanged: { trayChevron.tellPlace() }
+            // The scale changed (Cfg.uiScale): the same dp are other pixels.
+            property real ratio: Screen.devicePixelRatio
+            onRatioChanged: { trayChevron.tellPlace() }
             onVisibleChanged: { trayChevron.tellPlace() }
             onWidthChanged: { trayChevron.tellPlace() }
             // ...and as it moves: an icon come to or gone from the tray's row

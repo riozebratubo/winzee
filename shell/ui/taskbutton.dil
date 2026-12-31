@@ -133,6 +133,9 @@ TaskButton : Item {
     property real slideX: 0
     property real slideY: 0
     onRowAtChanged: { btn.tellPlace() }
+    // The scale changed (Cfg.uiScale): the same dp are other pixels.
+    property real ratio: Screen.devicePixelRatio
+    onRatioChanged: { btn.tellPlace() }
     onInMoreChanged: { btn.tellPlace() }
     // A stack's button keeps its delegate as its first window closes (its
     // key the next one's, src/tasks.cpp g_stackAnchor): its place told under

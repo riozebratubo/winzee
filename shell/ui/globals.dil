@@ -104,6 +104,10 @@ struct IntSetting
 global Cfg reflect
 {
     // ---- Taskbar
+    // Winzee's own: the size of everything it draws, in percent (100:
+    // the style's own dp), by 5; it was in tens (src/settings.cpp clamp). shell.dil makes Theme.desktopScale
+    // of it, and native code turns dp into pixels by it (app::dp_px).
+    readonly property IntSetting uiScale: IntSetting { value: 100, min: 50, max: 250 }
     readonly property BarPosition position: BarPosition.Bottom
     readonly property IntSetting theme: IntSetting { value: 0, min: 0, max: 11 }   // winzoo's 11 presets, 10 = Custom; 11 = Windows' own colours
     readonly property IntSetting thickness: IntSetting { value: 40, min: 28, max: 120 }
@@ -299,7 +303,8 @@ global Cfg reflect
     // tenths of a px as fontSize (160: 16.0). Replaces winzoo's
     // appMenuListFontSize and appMenuGridFontSize (points).
     readonly property IntSetting appMenuFontSize: IntSetting { value: 170, min: 80, max: 280 }
-    readonly property IntSetting appMenuMargin: IntSetting { value: 0, min: 0, max: 40 }
+    // From the bar and from the monitor's side; 2 as menuGap (Winzoo's: 0).
+    readonly property IntSetting appMenuMargin: IntSetting { value: 2, min: 0, max: 40 }
     readonly property IntSetting appMenuPadding: IntSetting { value: 6, min: 0, max: 40 }
     // Winzoo's None, Submenus, All. None and Submenus both open folders in
     // place here, so None is taken as Submenus: the settings window offered

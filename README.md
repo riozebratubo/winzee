@@ -18,6 +18,7 @@ Get the installer here: https://github.com/riozebratubo/winzee/releases/download
 - Top, bottom, left, right or floating
 - A bar on every monitor or on the primary one only, shared buttons or per-monitor
 - Per-monitor DPI aware
+- Size from 50 % to 250 %, plus its own thickness, button widths and icon sizes
 
 **Task buttons**
 - Custom-drawn buttons with the app's icon and the window's title

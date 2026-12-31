@@ -50,7 +50,7 @@ namespace {
 // `tenths`: an int kept in tenths, shown with one decimal.
 // `themeAtMin`: the number's lowest value means "the theme's own", shown as "Default".
 // `firstChoice`: the stored number of the drop-down's first entry (the setting's
-// lowest value, when it is not 0).
+// lowest value, when it is not 0), and `choiceStep` from one entry to the next.
 struct Ui
 {
     const char* key;
@@ -63,11 +63,13 @@ struct Ui
     bool        tenths      = false;
     bool        themeAtMin  = false;
     int         firstChoice = 0;
+    int         choiceStep  = 1;
 };
 
 const Ui kUi[] = {
     // ---- Taskbar
-    { "thickness", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Thickness"), WZ_TR_NOOP("How tall the bar is, in pixels at 100 % scale.") },
+    { "uiScale", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Size"), WZ_TR_NOOP("How large Winzee draws everything -- the bars, their icons and text, the menus, the settings -- as a share of its usual size."), WZ_TR_NOOP("50 %|55 %|60 %|65 %|70 %|75 %|80 %|85 %|90 %|95 %|100 %|105 %|110 %|115 %|120 %|125 %|130 %|135 %|140 %|145 %|150 %|155 %|160 %|165 %|170 %|175 %|180 %|185 %|190 %|195 %|200 %|205 %|210 %|215 %|220 %|225 %|230 %|235 %|240 %|245 %|250 %"), true, nullptr, false, false, 50, 5 },
+    { "thickness", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Thickness"), WZ_TR_NOOP("How tall the bar is. It grows with Size.") },
     { "position", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Position"), WZ_TR_NOOP("Which edge of the screen the bar sits on, or Floating: a bar that reserves no room, moved by dragging an empty spot (on the primary monitor only)."), WZ_TR_NOOP("Top|Bottom|Left|Right|Floating") },
     { "taskbarMonitorMode", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Bars on"), WZ_TR_NOOP("A bar on every monitor, or on the primary one only (which then shows every window)."), WZ_TR_NOOP("All monitors|The primary monitor") },
     { "showCurrentMonitorAppsOnly", WZ_TR_NOOP("Taskbar"), WZ_TR_NOOP("Each bar shows its own monitor's windows"), WZ_TR_NOOP("Off: every bar shows every window.") },
@@ -461,7 +463,7 @@ ui::SettingRow row_of(const Ui& u)
         break;
     case settings::Int:
         r.kind = u.choices ? ui::SettingKind::Choice : ui::SettingKind::Number;
-        r.num  = settings::i(u.key) - (u.choices ? u.firstChoice : 0);   // a drop-down's index
+        r.num  = u.choices ? (settings::i(u.key) - u.firstChoice) / u.choiceStep : settings::i(u.key);   // a drop-down's index
         break;
     case settings::Text:
         r.kind = ui::SettingKind::TextEntry;
@@ -635,11 +637,11 @@ void set_int(const std::string& key, int v)
             settings::set_text("trayIconsMonitor", all[(size_t)v].name);
         return;
     }
-    // A drop-down says its index: the stored number is firstChoice on.
+    // A drop-down says its index: the stored number is firstChoice on, by choiceStep.
     for (const Ui& u : kUi)
         if (u.choices && key == u.key)
         {
-            v += u.firstChoice;
+            v = u.firstChoice + v * u.choiceStep;
             break;
         }
     settings::set_int(key.c_str(), v);
