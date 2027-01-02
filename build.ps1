@@ -100,6 +100,10 @@ function Get-DilRoot {
         if (-not $up -or $up -eq $d) { break }
         $d = $up
     }
+    # a checkout at or above winzee, or a dil\ beside one of those (as find-dil.cmake looks)
+    for ($d = $root; $d; $d = Split-Path -Parent $d) {
+        foreach ($c in $d, (Join-Path $d 'dil')) { if (Test-Path -LiteralPath (Join-Path $c 'dil-use.cmake')) { return $c } }
+    }
     throw 'no DIL checkout: pass -DilRoot <folder>, set DIL_ROOT, or name it in winzee\dil-root.txt (..\dil)'
 }
 
