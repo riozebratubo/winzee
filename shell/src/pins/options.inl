@@ -212,11 +212,19 @@ void options_answered(int ticket, bool ok, const std::string& name, const std::s
     // A drive alone ("C:") is that drive's current folder, not its root.
     if (dir.size() == 2 && dir[1] == ':' && ((dir[0] >= 'A' && dir[0] <= 'Z') || (dir[0] >= 'a' && dir[0] <= 'z')))
         dir += '\\';
-    store::set_pin_open_in(path, dir);
-    dil::log_info("winzee", "pins: %s opens in %s", path.c_str(), dir.empty() ? "its own folder" : dir.c_str());
+    // Written when changed only, as the name and the parameters are: each
+    // OK wrote both again, and said so, whatever had been touched.
+    if (dir != store::pin_open_in(path))
+    {
+        store::set_pin_open_in(path, dir);
+        dil::log_info("winzee", "pins: %s opens in %s", path.c_str(), dir.empty() ? "its own folder" : dir.c_str());
+    }
     const std::string where = place >= 0 && place < (int)std::size(kPlaces) ? kPlaces[place] : "";
-    store::set_pin_place(path, where);
-    dil::log_info("winzee", "pins: %s window layout: %s", path.c_str(), where.empty() ? "as it opens" : where.c_str());
+    if (where != store::pin_place(path))
+    {
+        store::set_pin_place(path, where);
+        dil::log_info("winzee", "pins: %s window layout: %s", path.c_str(), where.empty() ? "as it opens" : where.c_str());
+    }
 }
 
 void browse_open_in(int ticket, const std::string& start)

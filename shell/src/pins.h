@@ -106,6 +106,14 @@ bool is_pinned(const std::string& screen, const std::string& task_key);
 // group's apps too, that the window runs as. A new instance asked from the
 // window's button starts as that pin does (tasks.cpp launch_new).
 std::string pinned_as(const std::string& screen, const std::string& task_key);
+// Whether another instance of that window starts as `pin` (pinned_as's)
+// does. Not when the pin is a shortcut with arguments of its own and the
+// window is its program's only, not known to be the shortcut's (no
+// AppUserModelID the two share): a shortcut to "powershell.exe -File
+// deploy.ps1" runs as any PowerShell window, and a new instance asked from
+// one of those ran the script. The app is then started as it was before
+// (launch_target).
+bool starts_as_pin(const std::string& pin, const std::string& task_key);
 
 // What pinning a window saves -- the bar's "Pin to taskbar" and the apps
 // menu's "Pin to apps menu" alike ("" none: a window not tracked, or one

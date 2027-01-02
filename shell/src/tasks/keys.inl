@@ -239,11 +239,13 @@ void launch_new(const std::string& key, const std::string& screen)
     // app one way from its pin and another from its button, and with the pins
     // stepping aside for running apps there is no pin left to click. The pin
     // on the button's own bar, else on the primary's (Win+Shift+digit counts
-    // that bar's, and may open elsewhere).
+    // that bar's, and may open elsewhere). Not a shortcut with arguments of
+    // its own that the window is not known to be (pins::starts_as_pin): its
+    // program's other windows start the program, not the shortcut's command.
     std::string pin = pins::pinned_as(screen, key);
     if (pin.empty())
         pin = pins::pinned_as(primary_screen(), key);
-    if (!pin.empty())
+    if (!pin.empty() && pins::starts_as_pin(pin, key))
     {
         pins::launch_pin(pin, screen);
         return;

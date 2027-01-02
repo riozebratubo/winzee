@@ -384,294 +384,159 @@ bool has_user_data()
     return !g_unread.empty();   // a list that could not be read
 }
 
-// The pins' options, read once (every launch of a pin asks) and kept; the
-// setters below are their only writers.
+// The pins' options (pin_option's columns: the folder, the window layout,
+// the name, the parameters), each read once (every launch of a pin asks) and
+// kept; the setters below are their only writers. One PinOption for each --
+// the four were written out one after another, some seventy lines apiece,
+// alike but for the column's three statements.
 namespace {
-std::optional<std::map<std::string, std::string>> g_open_in;
 
-const std::map<std::string, std::string>& open_ins()
+using Options = std::map<std::string, std::string>;   // by the pin's path; none "" in it
+
+// A read's rows into `all` (those with a value), and whether it was read.
+template <typename Result>
+bool read_option(const char* what, Result r, Options& all)
 {
-    if (!g_open_in)
-    {
-        auto r = qry::PinOptions::AllPinOpenIn().run(g_db);
-        std::map<std::string, std::string> all;
-        for (const auto& [path, dir] : r.values)
-            if (!dir.empty())
-                all[path] = dir;
-        if (!read_ok("pin_open_in", r))
-        {
-            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
-            unread = std::move(all);
-            return unread;
-        }
-        g_open_in = std::move(all);
-    }
-    return *g_open_in;
+    for (const auto& [path, value] : r.values)
+        if (!value.empty())
+            all[path] = value;
+    return read_ok(what, r);
 }
+
+struct PinOption
+{
+    const char* what;       // the read's name ("pin_open_in"), as the log says it
+    const char* set_what;   // ...one pin's write, and every pin's
+    const char* set_all_what;
+    bool (*read)(const char* what, Options& all);                             // the column, every pin's
+    bool (*set)(Write& w, const std::string& path, const std::string& value);   // one pin's
+    bool (*clear)(Write& w);                                                  // every pin's, to ""
+
+    std::optional<Options> kept;
+    Options                unread;   // a read that failed: its answer, not kept (read_ok)
+
+    const Options& all()
+    {
+        if (!kept)
+        {
+            Options got;
+            if (!read(what, got))
+            {
+                unread = std::move(got);
+                return unread;
+            }
+            kept = std::move(got);
+        }
+        return *kept;
+    }
+
+    std::string of(const std::string& path)
+    {
+        WZ_FRAME_THREAD();
+        if (!is_open() || path.empty())
+            return {};
+        const Options& o  = all();
+        auto           it = o.find(path);
+        return it == o.end() ? std::string() : it->second;
+    }
+
+    // "" takes the option off, and the pin's row with it when that was its last.
+    void set_one(const std::string& path, const std::string& value)
+    {
+        WZ_FRAME_THREAD();
+        if (!is_open() || path.empty())
+            return;
+        kept.reset();
+        Write w(set_what);
+        set(w, path, value);
+        if (w.ok() && value.empty())
+            w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+        w.done();
+    }
+
+    Options every()
+    {
+        WZ_FRAME_THREAD();
+        if (!is_open())
+            return {};
+        return all();
+    }
+
+    // Written whole (a backup's import): the column emptied, then these.
+    void set_every(const Options& o)
+    {
+        WZ_FRAME_THREAD();
+        if (!is_open())
+            return;
+        kept.reset();
+        Write w(set_all_what);
+        clear(w);
+        for (const auto& [path, value] : o)
+            if (w.ok() && !path.empty() && !value.empty())
+                set(w, path, value);
+        if (w.ok())
+            w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
+        w.done();
+    }
+};
+
+PinOption g_open_in{
+    "pin_open_in", "set_pin_open_in", "set_pin_open_ins",
+    [](const char* what, Options& all) { return read_option(what, qry::PinOptions::AllPinOpenIn().run(g_db), all); },
+    [](Write& w, const std::string& path, const std::string& v) {
+        return w.step(qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(v).run(g_db));
+    },
+    [](Write& w) { return w.step(qry::PinOptions::ClearPinOpenIns().run(g_db)); },
+};
+
+PinOption g_place{
+    "pin_place", "set_pin_place", "set_pin_places",
+    [](const char* what, Options& all) { return read_option(what, qry::PinOptions::AllPinPlace().run(g_db), all); },
+    [](Write& w, const std::string& path, const std::string& v) {
+        return w.step(qry::PinOptions::SetPinPlace().set_path(path).set_place(v).run(g_db));
+    },
+    [](Write& w) { return w.step(qry::PinOptions::ClearPinPlaces().run(g_db)); },
+};
+
+PinOption g_pin_names{
+    "pin_name", "set_pin_name", "set_pin_names",
+    [](const char* what, Options& all) { return read_option(what, qry::PinOptions::AllPinName().run(g_db), all); },
+    [](Write& w, const std::string& path, const std::string& v) {
+        return w.step(qry::PinOptions::SetPinName().set_path(path).set_name(v).run(g_db));
+    },
+    [](Write& w) { return w.step(qry::PinOptions::ClearPinNames().run(g_db)); },
+};
+
+PinOption g_pin_params{
+    "pin_params", "set_pin_params", "set_all_pin_params",
+    [](const char* what, Options& all) { return read_option(what, qry::PinOptions::AllPinParams().run(g_db), all); },
+    [](Write& w, const std::string& path, const std::string& v) {
+        return w.step(qry::PinOptions::SetPinParams().set_path(path).set_params(v).run(g_db));
+    },
+    [](Write& w) { return w.step(qry::PinOptions::ClearPinParams().run(g_db)); },
+};
+
 } // namespace
 
-std::string pin_open_in(const std::string& path)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return {};
-    const auto& all = open_ins();
-    auto        it  = all.find(path);
-    return it == all.end() ? std::string() : it->second;
-}
+std::string pin_open_in(const std::string& path) { return g_open_in.of(path); }
+void        set_pin_open_in(const std::string& path, const std::string& dir) { g_open_in.set_one(path, dir); }
+std::map<std::string, std::string> pin_open_ins() { return g_open_in.every(); }
+void set_pin_open_ins(const std::map<std::string, std::string>& all) { g_open_in.set_every(all); }
 
-void set_pin_open_in(const std::string& path, const std::string& dir)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return;
-    g_open_in.reset();
-    Write w("set_pin_open_in");
-    w.step(qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db));
-    if (w.ok() && dir.empty())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
+std::string pin_place(const std::string& path) { return g_place.of(path); }
+void        set_pin_place(const std::string& path, const std::string& place) { g_place.set_one(path, place); }
+std::map<std::string, std::string> pin_places() { return g_place.every(); }
+void set_pin_places(const std::map<std::string, std::string>& all) { g_place.set_every(all); }
 
-std::map<std::string, std::string> pin_open_ins()
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return {};
-    return open_ins();
-}
+std::string pin_name(const std::string& path) { return g_pin_names.of(path); }
+void        set_pin_name(const std::string& path, const std::string& name) { g_pin_names.set_one(path, name); }
+std::map<std::string, std::string> pin_names() { return g_pin_names.every(); }
+void set_pin_names(const std::map<std::string, std::string>& all) { g_pin_names.set_every(all); }
 
-void set_pin_open_ins(const std::map<std::string, std::string>& all)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return;
-    g_open_in.reset();
-    Write w("set_pin_open_ins");
-    w.step(qry::PinOptions::ClearPinOpenIns().run(g_db));
-    for (const auto& [path, dir] : all)
-        if (w.ok() && !path.empty() && !dir.empty())
-            w.step(qry::PinOptions::SetPinOpenIn().set_path(path).set_open_in(dir).run(g_db));
-    if (w.ok())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-// The pins' window layouts, kept as the folders are.
-namespace {
-std::optional<std::map<std::string, std::string>> g_place;
-
-const std::map<std::string, std::string>& places()
-{
-    if (!g_place)
-    {
-        auto r = qry::PinOptions::AllPinPlace().run(g_db);
-        std::map<std::string, std::string> all;
-        for (const auto& [path, place] : r.values)
-            if (!place.empty())
-                all[path] = place;
-        if (!read_ok("pin_place", r))
-        {
-            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
-            unread = std::move(all);
-            return unread;
-        }
-        g_place = std::move(all);
-    }
-    return *g_place;
-}
-} // namespace
-
-std::string pin_place(const std::string& path)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return {};
-    const auto& all = places();
-    auto        it  = all.find(path);
-    return it == all.end() ? std::string() : it->second;
-}
-
-void set_pin_place(const std::string& path, const std::string& place)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return;
-    g_place.reset();
-    Write w("set_pin_place");
-    w.step(qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db));
-    if (w.ok() && place.empty())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-std::map<std::string, std::string> pin_places()
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return {};
-    return places();
-}
-
-void set_pin_places(const std::map<std::string, std::string>& all)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return;
-    g_place.reset();
-    Write w("set_pin_places");
-    w.step(qry::PinOptions::ClearPinPlaces().run(g_db));
-    for (const auto& [path, place] : all)
-        if (w.ok() && !path.empty() && !place.empty())
-            w.step(qry::PinOptions::SetPinPlace().set_path(path).set_place(place).run(g_db));
-    if (w.ok())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-// The pins' display names, kept as the folders are.
-namespace {
-std::optional<std::map<std::string, std::string>> g_pin_names;
-
-const std::map<std::string, std::string>& names()
-{
-    if (!g_pin_names)
-    {
-        auto r = qry::PinOptions::AllPinName().run(g_db);
-        std::map<std::string, std::string> all;
-        for (const auto& [path, name] : r.values)
-            if (!name.empty())
-                all[path] = name;
-        if (!read_ok("pin_name", r))
-        {
-            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
-            unread = std::move(all);
-            return unread;
-        }
-        g_pin_names = std::move(all);
-    }
-    return *g_pin_names;
-}
-} // namespace
-
-std::string pin_name(const std::string& path)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return {};
-    const auto& all = names();
-    auto        it  = all.find(path);
-    return it == all.end() ? std::string() : it->second;
-}
-
-void set_pin_name(const std::string& path, const std::string& name)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return;
-    g_pin_names.reset();
-    Write w("set_pin_name");
-    w.step(qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
-    if (w.ok() && name.empty())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-std::map<std::string, std::string> pin_names()
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return {};
-    return names();
-}
-
-void set_pin_names(const std::map<std::string, std::string>& all)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return;
-    g_pin_names.reset();
-    Write w("set_pin_names");
-    w.step(qry::PinOptions::ClearPinNames().run(g_db));
-    for (const auto& [path, name] : all)
-        if (w.ok() && !path.empty() && !name.empty())
-            w.step(qry::PinOptions::SetPinName().set_path(path).set_name(name).run(g_db));
-    if (w.ok())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-// The pins' parameters, kept as the folders are.
-namespace {
-std::optional<std::map<std::string, std::string>> g_pin_params;
-
-const std::map<std::string, std::string>& params_by_path()
-{
-    if (!g_pin_params)
-    {
-        auto r = qry::PinOptions::AllPinParams().run(g_db);
-        std::map<std::string, std::string> all;
-        for (const auto& [path, params] : r.values)
-            if (!params.empty())
-                all[path] = params;
-        if (!read_ok("pin_params", r))
-        {
-            static std::map<std::string, std::string> unread;   // this answer only (read_ok)
-            unread = std::move(all);
-            return unread;
-        }
-        g_pin_params = std::move(all);
-    }
-    return *g_pin_params;
-}
-} // namespace
-
-std::string pin_params(const std::string& path)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return {};
-    const auto& all = params_by_path();
-    auto        it  = all.find(path);
-    return it == all.end() ? std::string() : it->second;
-}
-
-void set_pin_params(const std::string& path, const std::string& params)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open() || path.empty())
-        return;
-    g_pin_params.reset();
-    Write w("set_pin_params");
-    w.step(qry::PinOptions::SetPinParams().set_path(path).set_params(params).run(g_db));
-    if (w.ok() && params.empty())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
-
-std::map<std::string, std::string> all_pin_params()
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return {};
-    return params_by_path();
-}
-
-void set_all_pin_params(const std::map<std::string, std::string>& all)
-{
-    WZ_FRAME_THREAD();
-    if (!is_open())
-        return;
-    g_pin_params.reset();
-    Write w("set_all_pin_params");
-    w.step(qry::PinOptions::ClearPinParams().run(g_db));
-    for (const auto& [path, params] : all)
-        if (w.ok() && !path.empty() && !params.empty())
-            w.step(qry::PinOptions::SetPinParams().set_path(path).set_params(params).run(g_db));
-    if (w.ok())
-        w.step(qry::PinOptions::DropEmptyPinOptions().run(g_db));
-    w.done();
-}
+std::string pin_params(const std::string& path) { return g_pin_params.of(path); }
+void        set_pin_params(const std::string& path, const std::string& params) { g_pin_params.set_one(path, params); }
+std::map<std::string, std::string> all_pin_params() { return g_pin_params.every(); }
+void set_all_pin_params(const std::map<std::string, std::string>& all) { g_pin_params.set_every(all); }
 
 void note_launch(const std::string& path)
 {
@@ -935,10 +800,8 @@ void close()
     // Everything kept read of it: the next database opened is read afresh.
     g_pins.clear();
     g_pin_monitors.clear();
-    g_open_in.reset();
-    g_place.reset();
-    g_pin_names.reset();
-    g_pin_params.reset();
+    for (PinOption* o : { &g_open_in, &g_place, &g_pin_names, &g_pin_params })
+        o->kept.reset();
     g_tray_order.reset();
     g_tray_hidden.reset();
     g_tray_removed.reset();

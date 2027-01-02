@@ -79,6 +79,21 @@ bool is_pinned(const std::string& screen, const std::string& task_key)
     return !pinned_as(screen, task_key).empty();
 }
 
+bool starts_as_pin(const std::string& pin, const std::string& task_key)
+{
+    if (pin.empty() || is_group_token(pin))
+        return false;
+    const Identity& id = identity_of(pin);
+    if (!id.args)
+        return true;   // the program itself (with the pin's own Parameters, if any)
+    // A shortcut with arguments: only for a window that says it is that
+    // shortcut's, by its AppUserModelID (as runs_as compares them).
+    const HWND        hwnd = (HWND)(uintptr_t)strtoull(task_key.c_str(), nullptr, 10);
+    const std::string app  = tasks::app_id(hwnd);
+    return !id.aumid.empty() && app.size() > 6 && app.compare(0, 6, "aumid:") == 0 &&
+           ascii_lower(app.substr(6)) == id.aumid;
+}
+
 // ---- What pinning a window saves (the bar's "Pin to taskbar", the apps
 // menu's "Pin to apps menu"; OpenTaskbar issue #128: Steam's window pinned
 // steamwebhelper.exe, which does not start Steam).

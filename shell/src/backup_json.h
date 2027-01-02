@@ -248,5 +248,31 @@ inline std::string portable_in(std::string s, const std::vector<Place>& places)
     return s;
 }
 
+// The other way, for a text that is not a path alone (a pin's parameters,
+// as typed): each of `places`' tokens, without case, written as this PC's
+// folder -- those only. Any other %VAR% the user typed stays a variable (it
+// is expanded as the app starts), where expanding the whole text put this
+// PC's value in its place for good.
+inline std::string local_in(std::string s, const std::vector<Place>& places)
+{
+    for (const auto& pl : places)
+    {
+        if (pl.path.empty() || pl.token.empty())
+            continue;
+        size_t from = 0;
+        while (from + pl.token.size() <= s.size())
+        {
+            if (_strnicmp(s.c_str() + from, pl.token.c_str(), pl.token.size()) != 0)
+            {
+                ++from;
+                continue;
+            }
+            s.replace(from, pl.token.size(), pl.path);
+            from += pl.path.size();
+        }
+    }
+    return s;
+}
+
 } // namespace backup
 } // namespace wz

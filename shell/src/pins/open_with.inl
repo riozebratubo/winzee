@@ -246,7 +246,16 @@ bool open_with(const std::string& path, const std::string& files_utf8, const std
         if (!read_open_with(pin, o))
             dil::log_warning("winzee", "pins: %s takes no files", store::narrow(pin).c_str());
         else if (o.program.empty())
+        {
+            // A packaged app is activated for the files, and that takes no
+            // command line: the pin's "Parameters" cannot go with them (its
+            // Options say so). Said here too -- they were left out without a
+            // word. (Not the parameters themselves: they may hold a key.)
+            if (!own.empty())
+                dil::log_info("winzee", "pins: %s is a packaged app: the files open without the pin's parameters",
+                              path.c_str());
             ok = activate_for_files(o.aumid, files);
+        }
         else
         {
             // The shortcut's own, the pin's, then the files.

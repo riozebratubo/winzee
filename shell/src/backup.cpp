@@ -207,6 +207,17 @@ std::string portable(std::string s)
     return portable_in(std::move(s), kPlaces);
 }
 
+// A text with paths in it (a pin's parameters) brought back: the user's
+// folders portable() wrote as variables, as this user's -- nothing else of
+// it touched (local_in).
+std::string local_text(std::string s)
+{
+    if (s.find('%') == std::string::npos)
+        return s;
+    static const std::vector<Place> kPlaces = places();
+    return local_in(std::move(s), kPlaces);
+}
+
 // Expanded again on import (a format-2 backup's paths): any %VAR% this
 // Windows knows; one it does not is left as written.
 std::string local(const std::string& s)
@@ -414,7 +425,10 @@ std::string export_to(const std::wstring& path)
         }
         j += firstOpt ? "}" : "\n  }";
     }
-    j += ",\n  \"pinParams\": {";   // a pinned app's Options: its parameters, as typed
+    // A pinned app's Options: its parameters, as typed -- but for the user's
+    // own folders in them, written to travel as the paths are ("Open in"
+    // went to another PC, a file named here did not).
+    j += ",\n  \"pinParams\": {";
     {
         bool firstOpt = true;
         for (const auto& [path, params] : store::all_pin_params())
@@ -423,7 +437,7 @@ std::string export_to(const std::wstring& path)
             firstOpt = false;
             quote(j, portable(path));
             j += ": ";
-            quote(j, params);
+            quote(j, portable(params));
         }
         j += firstOpt ? "}" : "\n  }";
     }
@@ -773,7 +787,7 @@ std::string import_backup(const Json& root)
         if (const Json* opts = root.get("pinParams"); opts && opts->type == Json::Obj)
             for (const auto& [path, v] : opts->o)
                 if (v.type == Json::Str && !v.s.empty())
-                    params[here(path)] = v.s;
+                    params[here(path)] = portable ? local_text(v.s) : v.s;
         store::set_all_pin_params(params);
     }
     // The launch history: kept as it is when the backup predates it.

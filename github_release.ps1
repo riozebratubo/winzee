@@ -6,7 +6,8 @@
 .DESCRIPTION
     1. Asks for the version; Enter takes shell\Manifest.json's. The build takes
        its version from shell\ and package\Manifest.json, so for another version
-       it offers to set both and commit them.
+       it offers to set both and commit them -- and README.md's download link
+       with them, which names the version twice.
     2. build_package.bat -> out\winzee-<version>-setup.exe.
     3. After a confirmation: tags the commit <version>, pushes the tag to origin
        (the tag only, not the branch), and drafts the release from it. The
@@ -83,6 +84,28 @@ function Assert-CleanTree {
     }
 }
 
+# README.md's download link (.../releases/download/<version>/winzee-<version>-setup.exe):
+# the version it names ('' when the link is not there), and the link set to
+# another. It stayed at the version before until someone remembered it.
+$readme = 'README.md'
+$readmeLink = [regex] '(releases/download/)\d+\.\d+\.\d+(/winzee-)\d+\.\d+\.\d+(-setup\.exe)'
+function Get-ReadmeVersion {
+    $text = [IO.File]::ReadAllText((Join-Path $root $readme))
+    $m = ([regex] 'releases/download/(\d+\.\d+\.\d+)/winzee-(\d+\.\d+\.\d+)-setup\.exe').Match($text)
+    if (-not $m.Success) { return '' }
+    # The two must agree: a link half set counts as another version.
+    if ($m.Groups[1].Value -ne $m.Groups[2].Value) { return "$($m.Groups[1].Value)/$($m.Groups[2].Value)" }
+    return $m.Groups[1].Value
+}
+
+# Only the link changes: the rest of the file, its line ends too, stays as it is.
+function Set-ReadmeVersion([string] $value) {
+    $path = Join-Path $root $readme
+    $text = [IO.File]::ReadAllText($path)
+    $new = $readmeLink.Replace($text, ('${1}' + $value + '${2}' + $value + '${3}'))
+    [IO.File]::WriteAllText($path, $new, (New-Object Text.UTF8Encoding $false))
+}
+
 function Confirm-Step([string] $question) {
     return (Read-Host "$question [y/N]") -match '^\s*y(es)?\s*$'
 }
@@ -121,13 +144,24 @@ try {
     Assert-CleanTree
 
     $toSet = @($manifests | Where-Object { (Get-ManifestVersion $_) -ne $Version })
-    if ($toSet.Count) {
-        Write-Host "Not $Version yet: $($toSet -join ', ')"
+    # README.md's download link too (no link there: nothing to set).
+    $readmeNow = Get-ReadmeVersion
+    $readmeOff = $readmeNow -and $readmeNow -ne $Version
+    if ($toSet.Count -or $readmeOff) {
+        $names = @($toSet)
+        if ($readmeOff) { $names += "$readme (its download link: $readmeNow)" }
+        Write-Host "Not $Version yet: $($names -join ', ')"
         if (-not (Confirm-Step "Set the version to $Version there and commit it?")) {
-            throw 'stopped: the build takes its version from the manifests'
+            if ($toSet.Count) { throw 'stopped: the build takes its version from the manifests' }
+            throw "stopped: $readme would still offer $readmeNow"
         }
         foreach ($file in $toSet) { Set-ManifestVersion $file $Version }
-        Invoke-Checked git (@('commit', '-m', "chore: version $Version", '--') + $toSet)
+        $files = @($toSet)
+        if ($readmeOff) {
+            Set-ReadmeVersion $Version
+            $files += $readme
+        }
+        Invoke-Checked git (@('commit', '-m', "chore: version $Version", '--') + $files)
     }
     $commit = Invoke-Checked git @('rev-parse', 'HEAD')
 

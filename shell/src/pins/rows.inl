@@ -104,6 +104,7 @@ struct Identity
 {
     std::wstring exe;     // the program it starts ("" none known)
     std::string  aumid;   // its AppUserModelID, lower case ("" none)
+    bool         args = false;   // a shortcut with arguments of its own: a command, not the program alone
 };
 std::unordered_map<std::string, Identity> g_identities;   // frame thread
 
@@ -125,6 +126,8 @@ Identity read_shortcut(const std::string& path)
                 // file under C:\Windows\Installer: its pin stepped aside for
                 // no window, and "Pin" never found it.
                 id.exe = engine::shortcut_program(link, store::widen(path));
+                wchar_t args[INFOTIPSIZE] = {};
+                id.args = SUCCEEDED(link->GetArguments(args, INFOTIPSIZE)) && wcsspn(args, L" \t") < wcslen(args);
                 IPropertyStore* props = nullptr;
                 if (SUCCEEDED(link->QueryInterface(IID_PPV_ARGS(&props))))
                 {

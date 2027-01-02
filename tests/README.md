@@ -30,7 +30,7 @@ lean on each other.
 | test | what it checks | code under test |
 | --- | --- | --- |
 | `clock_format_test` | the clock's time and date patterns: every token, 12-hour edge cases, the region's names | `shell/src/clock_format.h` |
-| `backup_json_test` | the backup file's reader (escapes, surrogates, broken and nested input), its writer, numbers and colours read safely, paths written to travel | `shell/src/backup_json.h` |
+| `backup_json_test` | the backup file's reader (escapes, surrogates, broken and nested input), its writer, numbers and colours read safely, paths written to travel, a pin's parameters there and back | `shell/src/backup_json.h` |
 | `backup_summary_test` | what an import says before it is done: pins on a network share, scripts and command interpreters, pins under a name of the file's own | `shell/src/backup_summary.h` |
 | `saved_order_test` | a saved order of buttons or icons brought up to what is shown after a drag | `shell/src/saved_order.h` |
 | `store_test` | winzee.db's lists on a database of the test's own (`:memory:`): read back as written, a list with a row refused left as it was and counted, the pins' options, paths compared without case | `shell/src/store.cpp`, `shell/src/winzee.qry` |

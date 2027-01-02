@@ -299,3 +299,40 @@ DIL_TEST(BackupPaths, a_place_not_known_is_skipped)
     places.push_back({ "%NOWHERE%", "" });
     COMPARE(wz::backup::portable_in("C:\\Users\\ann\\x", places), std::string("%USERPROFILE%\\x"));
 }
+
+// ---- a pin's parameters: a text with paths in it, there and back
+
+DIL_TEST(BackupParams, the_user_folders_in_them_travel)
+{
+    using wz::backup::portable_in;
+    COMPARE(portable_in("--open \"C:\\Users\\ann\\notes.txt\" -v", ann()),
+            std::string("--open \"%USERPROFILE%\\notes.txt\" -v"));
+    COMPARE(portable_in("--data=C:\\Users\\ann\\AppData\\Local\\App --home \"C:\\Users\\ann\"", ann()),
+            std::string("--data=%LOCALAPPDATA%\\App --home \"%USERPROFILE%\""));
+    // A folder's name may go on after a blank ("C:\Users\ann b"): one
+    // followed by a blank is left as typed.
+    COMPARE(portable_in("-d C:\\Users\\ann -x", ann()), std::string("-d C:\\Users\\ann -x"));
+}
+
+DIL_TEST(BackupParams, come_back_as_this_users_and_nothing_else_is_expanded)
+{
+    using wz::backup::local_in;
+    const std::vector<Place> bob = { { "%LOCALAPPDATA%", "D:\\Home\\bob\\AppData\\Local" },
+                                     { "%APPDATA%", "D:\\Home\\bob\\AppData\\Roaming" },
+                                     { "%USERPROFILE%", "D:\\Home\\bob" } };
+    COMPARE(local_in("--open \"%USERPROFILE%\\notes.txt\" -v", bob), std::string("--open \"D:\\Home\\bob\\notes.txt\" -v"));
+    COMPARE(local_in("--data=%localappdata%\\App %USERPROFILE%", bob),
+            std::string("--data=D:\\Home\\bob\\AppData\\Local\\App D:\\Home\\bob"));
+    // A variable of the user's own, a lone '%', a token cut short: as typed.
+    COMPARE(local_in("--tmp %TEMP% --pct 50% %USERPROFILE", bob), std::string("--tmp %TEMP% --pct 50% %USERPROFILE"));
+    COMPARE(local_in("", bob), std::string(""));
+}
+
+DIL_TEST(BackupParams, there_and_back_is_what_was_typed)
+{
+    using wz::backup::local_in;
+    using wz::backup::portable_in;
+    for (const char* typed : { "--open \"C:\\Users\\ann\\notes.txt\"", "--profile=C:\\Users\\ann\\AppData\\Roaming\\p",
+                               "-x -y", "--tmp %TEMP%", "" })
+        COMPARE(local_in(portable_in(typed, ann()), ann()), std::string(typed));
+}

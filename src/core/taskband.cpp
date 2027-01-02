@@ -488,13 +488,17 @@ void ApplyThumbs(Posted& m)
                 if (u.mask & THB_FLAGS)
                     it->flags = u.flags;
                 it->mask |= u.mask;
-            } else if ((u.mask & (THB_ICON | THB_BITMAP)) && t.buttons.size() < wz::kIpcMaxThumbButtons) {
+            } else if ((((u.mask & THB_ICON) && u.icon) || ((u.mask & THB_BITMAP) && t.images)) &&
+                       t.buttons.size() < wz::kIpcMaxThumbButtons) {
                 // A button winzee never saw added (its add came before
                 // winzee.dll was in Explorer): taken as its add when the
                 // update brings its picture, as tray.cpp takes a modify of
                 // an icon added before it -- dropped, that window had no
                 // toolbar until its app made it again. (One with no picture
-                // would be an empty button: still passed over.)
+                // would be an empty button: still passed over. A picture
+                // there is: its own icon, or a place in an image list winzee
+                // has -- the list set before winzee.dll was in Explorer, as
+                // the add was, is not one, and such a button was drawn empty.)
                 t.buttons.push_back(u);
                 u.icon = nullptr;   // the table's now
             }
