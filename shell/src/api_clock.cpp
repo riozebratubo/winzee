@@ -15,7 +15,6 @@ namespace {
 class ClockApi final : public ui::ClockController
 {
 public:
-    int delay(const std::string& pattern, bool seconds) const override { return wz::clock::ms_to_next_tick(pattern, seconds); }
     void wantSeconds(bool on) override { wz::clock::want_seconds(on); }
     std::string format(const std::string& pattern, bool isTime) const override { return wz::clock::format(pattern, isTime); }
     std::string language() const override { return wz::clock::language(); }

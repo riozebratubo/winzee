@@ -34,6 +34,7 @@ lean on each other.
 | `backup_summary_test` | what an import says before it is done: pins on a network share, scripts and command interpreters, pins under a name of the file's own | `shell/src/backup_summary.h` |
 | `saved_order_test` | a saved order of buttons or icons brought up to what is shown after a drag | `shell/src/saved_order.h` |
 | `store_test` | winzee.db's lists on a database of the test's own (`:memory:`): read back as written, a list with a row refused left as it was and counted, the pins' options, paths compared without case | `shell/src/store.cpp`, `shell/src/winzee.qry` |
+| `ui_scale_test` | the Size setting's value: kept to a step of 5 within its range, the tens of percent it was once stored in read as percent, a value read back unchanged | `shell/src/ui_scale.h` |
 | `ipc_test` | the link's records: one shorter or longer than its reader knows, a `WM_COPYDATA` that is not ours, handles and coordinates at their edges | `include/winzee/ipc.h` |
 | `fuzzy_test` | the apps menu's search: folding without case or accents, the kinds of match and their order | `shell/src/engine/fuzzy.cpp` |
 | `search_golden_test` | every score of the search over a made corpus of 160,000 names and queries, as one number: a change of any score moves it (the scoring is DIL's `dil/search`, shared with other apps) | `shell/src/engine/fuzzy.cpp`, DIL's `dil/search/dil_search.h` |
@@ -64,7 +65,8 @@ In the order that would catch the most:
   the list changed (`locate`).
 - **The settings** (`shell/src/settings.cpp`): values parsed, clamped and kept
   in order (`minButtonWidth` / `maxButtonWidth`) -- with DIL's test host and
-  the real `globals.dil` (`dil_add_test(... DIL ...)`).
+  the real `globals.dil` (`dil_add_test(... DIL ...)`). (The Size setting's
+  own rule is covered: `ui_scale_test`.)
 - **The database's failed reads** (`shell/src/store.cpp`): a list that could
   not be read is never written over (`store_test` covers the writes).
 - **A backup's import, all or nothing** (`shell/src/backup.cpp`,

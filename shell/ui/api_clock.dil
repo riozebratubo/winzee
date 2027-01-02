@@ -17,9 +17,6 @@ global Clock controller
     // own timer -- each bar's texts read again on every bar's tick -- and the
     // timers ran on while nobody could see the bars.)
     readonly property int tick: 0
-    // The milliseconds to the next such start -- a second's when `pattern`
-    // shows seconds ($ss) or `seconds` asks, else a minute's.
-    function delay(pattern: string, seconds: bool) -> int reads()
     // A bar shows seconds now (its calendar open: the time with seconds), or
     // no longer: the clock ticks each second while any bar does.
     function wantSeconds(on: bool)

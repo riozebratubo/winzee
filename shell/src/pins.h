@@ -102,6 +102,10 @@ void move(const std::string& screen, int from, const std::string& from_token, in
 
 // Whether the window's program is pinned on that bar (for "Pin" / "Unpin").
 bool is_pinned(const std::string& screen, const std::string& task_key);
+// ...and the pin it is there ("" none): the first of that bar's pins, a
+// group's apps too, that the window runs as. A new instance asked from the
+// window's button starts as that pin does (tasks.cpp launch_new).
+std::string pinned_as(const std::string& screen, const std::string& task_key);
 
 // What pinning a window saves -- the bar's "Pin to taskbar" and the apps
 // menu's "Pin to apps menu" alike ("" none: a window not tracked, or one

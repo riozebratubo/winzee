@@ -44,8 +44,8 @@ global Pins controller
     // `screen` is always the bar's (or apps menu's) Screen.name.
 
     // ---- launching -------------------------------------------------------
-    function launch(path: string, screen: string)
-    // A pinned app (a bar pin, an app of a group): with its Options' folder.
+    // A pinned app (a bar pin, an app of a group): with its Options (its
+    // parameters, its folder, its window's layout).
     function launchPin(path: string, screen: string)
     // Files dropped from Explorer (one path a line) onto an app pin's middle:
     // opened with it. False: the pin takes no files (a folder) -- they are

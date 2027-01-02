@@ -735,7 +735,7 @@ BarWindow : AppBarWindow {
     // (src/app.cpp): an AppBarWindow's x, y and size written here did not
     // reach its window.
     function placeFloating() {
-        if (bar.floating) { Host.placeFloatingBar("", Screen.devicePixelRatio) }
+        if (bar.floating) { Host.placeFloatingBar("") }
     }
     // A bar floating from the start: its window is made a frame or more after
     // show() -- placed once it is shown (src/app.cpp awaits it).
@@ -1306,6 +1306,14 @@ BarWindow : AppBarWindow {
                 let along = bar.vertical ? drop.y : drop.x
                 pinDrop.dropOn = bar.pinUnder(along)
                 pinDrop.dropGap = bar.pinGap(along)
+                // The marks go here, with the drop: onDroppedFiles comes only
+                // for a drop that holds files, and no onExited follows a drop
+                // -- text dragged from a browser and let go on the pins left
+                // the mark (or the room opened for a first pin) on the bar
+                // until the next drag had come and gone.
+                bar.fileDragOver = false
+                bar.fileDropTo = -1
+                bar.fileDropOn = -1
             }
             onDroppedFiles: {
                 // The files, one a line, to the app (or group) let go on; a
@@ -1339,9 +1347,6 @@ BarWindow : AppBarWindow {
                 }
                 pinDrop.dropGap = -1
                 pinDrop.dropOn = -1
-                bar.fileDragOver = false
-                bar.fileDropTo = -1
-                bar.fileDropOn = -1
             }
         }
         // Where dropped files will go, between pins.
@@ -2127,12 +2132,12 @@ BarWindow : AppBarWindow {
             onPositionChanged: (mouse) => {
                 if (!moving) { return }
                 // The window moves under the pointer: the press point stays put in it.
-                Host.moveFloatingBar("", mouse.x - pressX, mouse.y - pressY, Screen.devicePixelRatio, false)
+                Host.moveFloatingBar("", mouse.x - pressX, mouse.y - pressY, false)
             }
             onReleased: (mouse) => {
                 if (moving) {
                     moving = false
-                    Host.moveFloatingBar("", 0, 0, Screen.devicePixelRatio, true)   // its place kept
+                    Host.moveFloatingBar("", 0, 0, true)   // its place kept
                 }
             }
             // Cancelled mid-drag (the bar's window lost the press): the bar is
@@ -2141,7 +2146,7 @@ BarWindow : AppBarWindow {
             onCanceled: {
                 if (moving) {
                     moving = false
-                    Host.moveFloatingBar("", 0, 0, Screen.devicePixelRatio, true)
+                    Host.moveFloatingBar("", 0, 0, true)
                 }
             }
             onClicked: (mouse) => {

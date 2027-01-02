@@ -28,11 +28,14 @@ Get the installer here: https://github.com/riozebratubo/winzee/releases/download
 - Progress bars (copies, downloads)
 - Jump lists on right click, plus Windows 11's *End task*
 - Middle click to close
+- Hold something you are dragging over a button and its window comes to the front, to drop it inside
 - Markers for minimized windows
 
 **Pinned apps**
 - Pin apps on the bar and in the apps menu, with a separate list for each monitor if you like
 - Group pinned apps on a button, with ordering and optionally without text
+- Options for each pinned app: its name, the parameters it starts with, the folder it starts in, and where its window goes (maximized, a half of the screen, snapped)
+- Drop files on a pinned app to open them with it
 
 **Apps menu**
 - Opens with the Win key, on the monitor in front or under the mouse
@@ -80,7 +83,9 @@ The binaries aren't code-signed, so Windows SmartScreen may warn you the first t
 
 Paths inside your user folders are saved so another user or PC finds them in its own, so the file can be carried across machines.
 
-Before anything is replaced, Winzee shows what the chosen file would do: how many settings and pinned apps it holds, whether it changes Winzee's Explorer options or Windows' *Force close* setting, and -- to look at before saying yes -- any pinned app that is on a network share, is a script or a command interpreter, or is shown under a name the file gives it. **Treat a backup from someone else as you would a program from them:** a pin can start anything, under any name. Import only files you made yourself or trust.
+Before anything is replaced, Winzee shows what the chosen file would do: how many settings and pinned apps it holds, whether it changes Winzee's Explorer options or Windows' *Force close* setting, and -- to look at before saying yes -- any pinned app that is on a network share, is a script or a command interpreter, is shown under a name the file gives it, or is started with parameters the file gives it. **Treat a backup from someone else as you would a program from them:** a pin can start anything, under any name, with any parameters. Import only files you made yourself or trust.
+
+**A backup is plain text.** It holds the parameters of your pinned apps exactly as you typed them. If one of them carries a password or a key, so does the file: keep it as you would keep that password. The same parameters are in `winzee.db`; Winzee never writes them to its log.
 
 ## Licence
 
@@ -146,7 +151,7 @@ The build scripts find the Visual Studio the machine has (the newest with the MS
 
 ### Tests
 
-`tests\` holds Winzee's automated tests, a CMake project of its own built with DIL's test framework (DIL's `docs/TESTING.md`). They cover the shell's logic that needs no desktop around it: the clock's patterns, the backup file's reader and writer, what an import says before it is done, the saved order of buttons and icons, and the apps menu's search. From the Winzee folder:
+`tests\` holds Winzee's automated tests, a CMake project of its own built with DIL's test framework (DIL's `docs/TESTING.md`). They cover the shell's logic that needs no desktop around it: the clock's patterns, the backup file's reader and writer, what an import says before it is done, the saved order of buttons and icons, the apps menu's search, and the Size setting's value. From the Winzee folder:
 
 ```powershell
 cmake -S tests -B build\tests -A x64

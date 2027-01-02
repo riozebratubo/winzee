@@ -87,7 +87,6 @@ void toggle(const std::string& screen)
     g_query.clear();
     g_grid_folder.clear();   // the grid opens at its top
     g_classic_all = false;   // classic: the pins and the most used
-    ui::AppsMenu::set_query("");
     g_was_front   = false;
     load_launches();   // the counts as they are now (launches since the last opening)
     refresh();
@@ -163,7 +162,13 @@ void activate(const std::string& key)
         if (!query.empty())
             store::note_pick(store::narrow(engine::fold(store::widen(query))), rest);
     }
-    pins::launch(rest, g_screen);
+    // A pin of the menu's own ("p:"): started as the pin is, with the options
+    // a bar's pin of the same path has -- its row shows that pin's name
+    // (rows.inl menu_pin_name), and started it without its parameters.
+    if (key[0] == 'p')
+        pins::launch_pin(rest, g_screen);
+    else
+        pins::launch(rest, g_screen);
     close();
 }
 

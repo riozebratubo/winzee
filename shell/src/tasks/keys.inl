@@ -233,6 +233,21 @@ void launch_new(const std::string& key, const std::string& screen)
         bring_forward(key);   // never minimized, as activate() would one in front
         return;
     }
+    // A pinned app's window: another one as its pin starts it, with the pin's
+    // options (its parameters, its folder, its window's layout), as Windows'
+    // taskbar starts the pinned shortcut. It started without them -- the same
+    // app one way from its pin and another from its button, and with the pins
+    // stepping aside for running apps there is no pin left to click. The pin
+    // on the button's own bar, else on the primary's (Win+Shift+digit counts
+    // that bar's, and may open elsewhere).
+    std::string pin = pins::pinned_as(screen, key);
+    if (pin.empty())
+        pin = pins::pinned_as(primary_screen(), key);
+    if (!pin.empty())
+    {
+        pins::launch_pin(pin, screen);
+        return;
+    }
     // What pinning it would save (its app's relaunch command, its Start Menu
     // shortcut, its program), as Windows' own taskbar starts another one;
     // else its program or packaged ID as the window shows it.
@@ -287,29 +302,17 @@ void switch_to(const std::string& key)
     if (::IsIconic(hwnd))
     {
         pins::bring_to_front(hwnd);
-        dil::log_info("winzee", "tasks: %p restored and brought forward, %p in front now", (void*)hwnd,
-                      (void*)::GetForegroundWindow());
         return;
     }
     // activate()'s way forward, without its minimize.
-    const HWND before = ::GetForegroundWindow();
     ::SwitchToThisWindow(hwnd, TRUE);
-    const HWND after = ::GetForegroundWindow();
-    if (after == hwnd)
+    if (::GetForegroundWindow() == hwnd)
         return;
     // Refused: the user's last press was in the program the drag comes from,
     // not here, and Windows then only flashes the button (the foreground
     // lock). The whole way, then. Its unassigned key and its joined input
     // leave the drag alive (tools/drag-forward-probe).
     pins::bring_to_front(hwnd);
-    dil::log_info("winzee", "tasks: %p brought forward the long way: %p was in front, %p after the switch, %p now",
-                  (void*)hwnd, (void*)before, (void*)after, (void*)::GetForegroundWindow());
-}
-
-int mouse_hover_ms()
-{
-    UINT ms = 0;
-    return ::SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &ms, 0) && ms > 0 ? (int)ms : 400;
 }
 
 bool is_minimized(const std::string& key)

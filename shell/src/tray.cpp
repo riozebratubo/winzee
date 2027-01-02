@@ -1264,6 +1264,14 @@ std::string g_hovered;
 bool        g_popupOpen = false;
 int         g_hoverGen  = 0;
 
+// Windows' mouse hover time (SPI_GETMOUSEHOVERTIME, ms; 400 by default): how
+// long the pointer rests on an icon before its pop-up is asked for.
+int mouse_hover_ms()
+{
+    UINT ms = 0;
+    return ::SystemParametersInfoW(SPI_GETMOUSEHOVERTIME, 0, &ms, 0) && ms > 0 ? (int)ms : 400;
+}
+
 void post_hover(const IpcTrayIcon& r, UINT msg)
 {
     HWND hwnd = IpcHwnd(r.hwnd);
@@ -1318,7 +1326,7 @@ void hover(const std::string& key, bool on)
     // standard tooltip is asked for its own pop-up.
     if (i->rec.version >= 4 && !shows_standard_tip(i->rec))
     {
-        dil::after(tasks::mouse_hover_ms(), [gen, key] {
+        dil::after(mouse_hover_ms(), [gen, key] {
             if (gen != g_hoverGen || g_hovered != key)
                 return;
             if (const Item* it = item_of(key))

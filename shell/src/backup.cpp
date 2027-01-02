@@ -958,9 +958,9 @@ void import_ask()
         g_pending = std::move(p);
         const ImportSummary s = summarize(g_pending.root);
         if (s.has_warnings())
-            dil::log_info("winzee", "backup: %s has %zu network pin(s), %zu script or command pin(s), %zu named pin(s): "
-                                    "shown before the import", g_pending.file.c_str(), s.network.size(),
-                          s.commands.size(), s.named.size());
+            dil::log_info("winzee", "backup: %s has %zu network pin(s), %zu script or command pin(s), %zu named pin(s), "
+                                    "%zu pin(s) with parameters: shown before the import", g_pending.file.c_str(),
+                          s.network.size(), s.commands.size(), s.named.size(), s.params.size());
         ui::SettingsUi::importAsked(g_pending.file, summary_text(s), warning_text(s));
     });
 }

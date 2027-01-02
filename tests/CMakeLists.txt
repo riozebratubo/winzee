@@ -14,8 +14,9 @@
 # What is tested so far is the shell's logic that needs nothing of Windows'
 # desktop or DIL's runtime around it -- headers written (or moved out) for
 # that: the clock's patterns, the backup file's reader and writer, what an
-# import says before it is done, the saved order of buttons and icons, and
-# the apps menu's name matching. See tests/README.md for what to add next.
+# import says before it is done, the saved order of buttons and icons, the
+# apps menu's name matching and the Size setting's value. See tests/README.md
+# for what to add next.
 cmake_minimum_required(VERSION 3.22)
 
 # Only the checkout: a test suite includes DIL's dil/CMakeLists.txt itself
@@ -69,6 +70,11 @@ dil_add_test(store_test
     SOURCES  store_test.cpp "${SHELL}/src/store.cpp"
     INCLUDES "${SHELL}")
 dil_add_queries(store_test "${SHELL}/src/winzee.qry")
+
+# The Size setting's value: percent by 5, its old tens (shell/src/ui_scale.h).
+dil_add_test(ui_scale_test
+    SOURCES  ui_scale_test.cpp
+    INCLUDES "${SHELL}")
 
 # The link's records as either side reads them (include/winzee/ipc.h).
 dil_add_test(ipc_test

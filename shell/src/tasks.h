@@ -58,9 +58,6 @@ void bring_forward(const std::string& key);
 // The same for the window `key` itself, not its stack's: a click on its
 // preview (src/thumbs.cpp).
 void switch_to(const std::string& key);
-// Windows' mouse hover time (SPI_GETMOUSEHOVERTIME, ms; 400 by default):
-// how long the pointer rests on a tray icon before its pop-up is asked for.
-int mouse_hover_ms();
 // Asks the window to close (WM_SYSCOMMAND SC_CLOSE), as the window menu does.
 void close(const std::string& key);
 void minimize(const std::string& key);

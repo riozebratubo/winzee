@@ -515,7 +515,9 @@ void move_and_hold(HWND hwnd, HMONITOR mon, Place place = Place::None)
 // (as ManagedShell's Restore): ShowWindow(SW_RESTORE) from here left windows
 // down after "Hide all" -- its activation refused, nothing came back.
 // One restore only: a second one takes a window that came back maximized
-// down to its normal size.
+// down to its normal size. The one asked again when the first was ignored
+// says the state to come back to, so it changes nothing of a window that is
+// back by the time it is read.
 void bring_to_front(HWND hwnd)
 {
     // A hung app's window: its ghost, which answers (WindowTracker::acting).
@@ -565,5 +567,14 @@ void bring_to_front(HWND hwnd)
     if (joined)
         ::AttachThreadInput(me, them, FALSE);
     if (ignored)
-        ::ShowWindowAsync(hwnd, SW_RESTORE);
+    {
+        // Maximized or at its own size, as it was before it went down -- not
+        // SW_RESTORE: should the app have restored itself meanwhile (late,
+        // after answering the command), that one took a maximized window
+        // down to its normal size. Either of these leaves a window already
+        // so as it is.
+        WINDOWPLACEMENT wp{ sizeof wp };
+        const bool      maximized = ::GetWindowPlacement(hwnd, &wp) && (wp.flags & WPF_RESTORETOMAXIMIZED);
+        ::ShowWindowAsync(hwnd, maximized ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    }
 }

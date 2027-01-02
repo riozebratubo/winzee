@@ -340,13 +340,15 @@ void open_settings()
     ui::Host::settingsAsked();
 }
 
+double zoom() { return ui::Cfg::uiScale().value / 100.0; }
+
 double dp_px(HWND h)
 {
     const UINT dpi = h ? ::GetDpiForWindow(h) : ::GetDpiForSystem();
     return (dpi ? dpi / 96.0 : 1.0) * dil::desktop::desktop_factor();
 }
 
-void place_floating_bar(const std::string& screen, double ratio)
+void place_floating_bar(const std::string& screen)
 {
     if (ui::Cfg::position() != ui::BarPosition::Floating)
     {
@@ -359,7 +361,7 @@ void place_floating_bar(const std::string& screen, double ratio)
         // Its window not shown yet (show() makes it in a later frame; the
         // bar.dil waited a fixed 500 ms for it): placed once a bar window is
         // shown -- again if that still leaves no one bar to place.
-        when_own_window_shown(kBarTitle, [screen, ratio](HWND) { place_floating_bar(screen, ratio); });
+        when_own_window_shown(kBarTitle, [screen](HWND) { place_floating_bar(screen); });
         return;
     }
     stop_waiting_for(kBarTitle);
@@ -387,12 +389,11 @@ void place_floating_bar(const std::string& screen, double ratio)
     }
 }
 
-void move_floating_bar(const std::string& screen, double dx, double dy, double ratio, bool save)
+void move_floating_bar(const std::string& screen, double dx, double dy, bool save)
 {
     HWND h = bar_window(screen);
     if (!h || ui::Cfg::position() != ui::BarPosition::Floating)
         return;
-    (void)ratio;
     const double r = dp_px(h);
     RECT wr{};
     ::GetWindowRect(h, &wr);

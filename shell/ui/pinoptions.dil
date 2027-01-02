@@ -152,7 +152,7 @@ PinOptionsWindow : Window {
                 width: fields.width
                 wrapMode: Text.WordWrap
                 text: opts.askCanTakeParams
-                    ? dTr("What the app is started with, as on a command line. A shortcut's own parameters are kept, and these go after them.")
+                    ? dTr("What the app is started with, as on a command line. A shortcut's own parameters are kept, and these go after them. They are saved as typed, in a backup too: a password here is in that file.")
                     : dTr("This item takes no parameters (a folder or a Windows place).")
                 font.pixelSize: Cfg.fontPx - 1
                 color: Theme.textSecondary

@@ -5,6 +5,7 @@
 // when the mouse leaves both the button and it.
 #include "src/thumbs.h"
 
+#include "src/app.h"          // zoom
 #include "src/bar_window.h"   // is_bar_window (column_anchor)
 #include "src/settings.h"
 #include "src/store.h"
@@ -19,6 +20,7 @@
 #include <shellscalingapi.h>   // GetDpiForMonitor
 
 #include <algorithm>
+#include <cmath>   // lround (sized_dpi)
 #include <map>
 #include <string>
 #include <vector>
@@ -96,9 +98,9 @@ std::vector<const Button*> shown_buttons()
     return out;
 }
 
-// A monitor's DPI with Winzee's own size in it (Cfg.uiScale,
-// percent): the preview is drawn here, not by DIL, and grows with the rest.
-UINT sized_dpi(UINT dpi) { return (UINT)MulDiv((int)dpi, ui::Cfg::uiScale().value, 100); }
+// A monitor's DPI with Winzee's own size in it (app::zoom): the preview is
+// drawn here, not by DIL, and grows with the rest.
+UINT sized_dpi(UINT dpi) { return (UINT)std::lround(dpi * app::zoom()); }
 
 // The toolbar's row under the picture: its height (dp), 0 with no buttons;
 // and each button's square, centred in a row at the window's bottom.
